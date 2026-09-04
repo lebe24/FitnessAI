@@ -8,8 +8,13 @@ class ChatHistoryStorage {
   static Box<Map>? _box;
 
   static Future<Box<Map>> get _boxInstance async {
-    _box ??= await Hive.openBox<Map>(_boxName);
-    return _box!;
+    // Reopen rather than hand back a closed handle: the cached box outlives
+    // anything that closes Hive, and every call through it then throws
+    // "Box has already been closed" into the catch blocks below — which look
+    // exactly like having no history.
+    final box = _box;
+    if (box != null && box.isOpen) return box;
+    return _box = await Hive.openBox<Map>(_boxName);
   }
 
   /// Get storage key for a specific date and chat context.
@@ -55,9 +60,15 @@ class ChatHistoryStorage {
       
       final messagesJson = data['messages'] as List<dynamic>?;
       if (messagesJson == null) return [];
-      
+
       return messagesJson
-          .map((json) => ChatMessageModel.fromJson(json as Map<String, dynamic>))
+          .whereType<Map>()
+          // Hive hands back Map<dynamic, dynamic>, so casting to
+          // Map<String, dynamic> threw on every load — and the catch below
+          // turned that into an empty list, silently losing the whole
+          // conversation each time the chat was reopened.
+          .map((json) => ChatMessageModel.fromJson(
+              Map<String, dynamic>.from(json)))
           .toList();
     } catch (e) {
       debugPrint('Error loading chat history: $e');

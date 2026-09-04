@@ -19,6 +19,22 @@ String _str(dynamic v, [String fallback = '']) =>
 List<String> _strList(dynamic v) =>
     v is List ? v.map((e) => e.toString()).toList() : const [];
 
+/// Coerce a nested value to `Map<String, dynamic>`.
+///
+/// A plan straight off the wire is `Map<String, dynamic>` all the way down,
+/// because `jsonDecode` makes it so. The same plan read back out of Hive is
+/// `Map<dynamic, dynamic>` at every level, and `as Map<String, dynamic>` throws
+/// on that rather than returning null — so a stored plan could be saved
+/// perfectly and then fail to parse on every read, which is what left the chat
+/// agent unable to see a plan the user could see on their own home screen.
+Map<String, dynamic>? _mapOrNull(dynamic v) =>
+    v is Map ? Map<String, dynamic>.from(v) : null;
+
+Map<String, dynamic> _map(dynamic v) => _mapOrNull(v) ?? const {};
+
+List<Map<String, dynamic>> _mapList(dynamic v) =>
+    v is List ? v.whereType<Map>().map(_map).toList() : const [];
+
 // ── Top-level response wrapper ─────────────────────────────────────────────────
 
 class WorkoutPlanModel extends WorkoutPlanEntity {
@@ -30,7 +46,7 @@ class WorkoutPlanModel extends WorkoutPlanEntity {
   /// Parses the backend WorkoutPlanResponse envelope:
   /// { "status": "success", "plan": { ...WorkoutPlanResult... }, "note": null }
   factory WorkoutPlanModel.fromJson(Map<String, dynamic> json) {
-    final planJson = json['plan'] as Map<String, dynamic>? ?? json;
+    final planJson = _mapOrNull(json['plan']) ?? json;
     return WorkoutPlanModel(
       status: _str(json['status'], 'success'),
       plan: WorkoutPlanDataModel.fromJson(planJson),
@@ -71,7 +87,7 @@ class WorkoutPlanDataModel extends WorkoutPlanData {
 
   factory WorkoutPlanDataModel.fromJson(Map<String, dynamic> json) {
     // ── Meta ──────────────────────────────────────────────────────────────────
-    final meta = json['plan_metadata'] as Map<String, dynamic>? ?? {};
+    final meta = _map(json['plan_metadata']);
 
     final analysisSummary = _str(
       json['physique_summary'],
@@ -106,16 +122,13 @@ class WorkoutPlanDataModel extends WorkoutPlanData {
     // New backend key: "weekly_schedule"; legacy key: "weekly_split"
     final WeeklySplit weeklySplit;
     if (json.containsKey('weekly_schedule')) {
-      final raw = json['weekly_schedule'] as List<dynamic>? ?? [];
       weeklySplit = WeeklySplitModel(
-        days: raw
-            .map((d) => WorkoutDayModel.fromNewJson(d as Map<String, dynamic>))
+        days: _mapList(json['weekly_schedule'])
+            .map(WorkoutDayModel.fromNewJson)
             .toList(),
       );
     } else if (json.containsKey('weekly_split')) {
-      weeklySplit = WeeklySplitModel.fromJson(
-        json['weekly_split'] as Map<String, dynamic>,
-      );
+      weeklySplit = WeeklySplitModel.fromJson(_map(json['weekly_split']));
     } else {
       weeklySplit = const WeeklySplitModel(days: []);
     }
@@ -123,26 +136,23 @@ class WorkoutPlanDataModel extends WorkoutPlanData {
     // ── Training guidelines ───────────────────────────────────────────────────
     final TrainingGuidelines trainingGuidelines;
     if (json.containsKey('training_guidelines')) {
-      trainingGuidelines = TrainingGuidelinesModel.fromJson(
-        json['training_guidelines'] as Map<String, dynamic>,
-      );
+      trainingGuidelines =
+          TrainingGuidelinesModel.fromJson(_map(json['training_guidelines']));
     } else {
       // Synthesize from progressive_overload + plan_metadata
-      final progressions = json['progressive_overload'] as List<dynamic>? ?? [];
+      final progressions = _mapList(json['progressive_overload']);
       final firstOverload = progressions.isNotEmpty
-          ? _str((progressions.first as Map)['adjustment'])
+          ? _str(progressions.first['adjustment'])
           : 'Increase load 2.5–5% each week';
 
       // rest_seconds from first exercise of first day
       String restBetweenSets = '60–90 seconds';
       if (json.containsKey('weekly_schedule')) {
-        final days = json['weekly_schedule'] as List<dynamic>? ?? [];
+        final days = _mapList(json['weekly_schedule']);
         if (days.isNotEmpty) {
-          final firstDay = days.first as Map<String, dynamic>;
-          final exercises = firstDay['exercises'] as List<dynamic>? ?? [];
+          final exercises = _mapList(days.first['exercises']);
           if (exercises.isNotEmpty) {
-            final restSec =
-                (exercises.first as Map<String, dynamic>)['rest_seconds'];
+            final restSec = exercises.first['rest_seconds'];
             if (restSec != null) {
               restBetweenSets = '$restSec seconds';
             }
@@ -160,12 +170,11 @@ class WorkoutPlanDataModel extends WorkoutPlanData {
     // ── Nutrition guidelines ──────────────────────────────────────────────────
     final NutritionGuidelines nutritionGuidelines;
     if (json.containsKey('nutrition_guidelines')) {
-      nutritionGuidelines = NutritionGuidelinesModel.fromJson(
-        json['nutrition_guidelines'] as Map<String, dynamic>,
-      );
+      nutritionGuidelines =
+          NutritionGuidelinesModel.fromJson(_map(json['nutrition_guidelines']));
     } else if (json.containsKey('nutrition')) {
-      final n = json['nutrition'] as Map<String, dynamic>;
-      final recovery = json['recovery'] as Map<String, dynamic>? ?? {};
+      final n = _map(json['nutrition']);
+      final recovery = _map(json['recovery']);
       nutritionGuidelines = NutritionGuidelinesModel(
         proteinPerKg: _str(n['protein_g'], '2g / kg body weight'),
         calorieSurplus: _str(n['daily_calories'], 'Maintenance ± 200 kcal'),
@@ -243,8 +252,8 @@ class WeeklySplitModel extends WeeklySplit {
 
   factory WeeklySplitModel.fromJson(Map<String, dynamic> json) =>
       WeeklySplitModel(
-        days: (json['days'] as List<dynamic>)
-            .map((d) => WorkoutDayModel.fromJson(d as Map<String, dynamic>))
+        days: _mapList(json['days'])
+            .map(WorkoutDayModel.fromJson)
             .toList(),
       );
 
@@ -275,8 +284,8 @@ class WorkoutDayModel extends WorkoutDay {
       WorkoutDayModel(
         day: _str(json['day'], 'Day'),
         focus: _str(json['focus'], ''),
-        exercises: (json['exercises'] as List<dynamic>)
-            .map((e) => ExerciseModel.fromJson(e as Map<String, dynamic>))
+        exercises: _mapList(json['exercises'])
+            .map(ExerciseModel.fromJson)
             .toList(),
         tip: json['tip'] as String?,
       );
@@ -296,9 +305,8 @@ class WorkoutDayModel extends WorkoutDay {
       WorkoutDayModel(
         day: _str(json['day_name'], 'Day ${json['day_number'] ?? ''}'),
         focus: _str(json['focus'], ''),
-        exercises: ((json['exercises'] as List<dynamic>?) ?? [])
-            .map((e) =>
-                ExerciseModel.fromNewJson(e as Map<String, dynamic>))
+        exercises: _mapList(json['exercises'])
+            .map(ExerciseModel.fromNewJson)
             .toList(),
         tip: json['day_tip'] as String?,
       );
