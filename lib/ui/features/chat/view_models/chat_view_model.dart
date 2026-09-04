@@ -33,6 +33,14 @@ class ChatViewModel extends ChangeNotifier {
   String? _currentUserId;
   DateTime? _currentDate;
 
+  /// When the agent last had its plan and analytics rebuilt.
+  DateTime? _lastContextRefresh;
+
+  /// How long a context is treated as current. Long enough that a normal
+  /// exchange does not re-read the database on every turn, short enough that
+  /// a session logged in another tab reaches the next answer.
+  static const Duration _contextTtl = Duration(seconds: 30);
+
   List<ChatMessageEntity> _messages = [];
   bool _isConnecting = false;
   bool _isConnected = false;
@@ -69,6 +77,8 @@ class ChatViewModel extends ChangeNotifier {
 
       await _connectChatUsecase(userId, userName, workoutPlan: workoutPlan);
       _isConnected = true;
+      // The connection frame carries the context, so it is current as of now.
+      _lastContextRefresh = DateTime.now();
 
       _messageSubscription?.cancel();
       _messageSubscription = _chatRepository.messageStream.listen(
@@ -98,6 +108,40 @@ class ChatViewModel extends ChangeNotifier {
     }
   }
 
+  /// Push the user's latest plan and training numbers to the agent.
+  ///
+  /// The agent chat lives in an IndexedStack and is never torn down, so its
+  /// context would otherwise be frozen at whatever was true when the app
+  /// started — a workout logged five minutes ago would be invisible to the
+  /// coach. Refreshing before a message costs one local read; answering from
+  /// stale numbers costs the user's trust in every figure the coach quotes.
+  ///
+  /// Throttled, because a rapid back-and-forth cannot have produced a new
+  /// session between two messages. [force] skips the throttle for the cases
+  /// that can — returning from the background, where the user may well have
+  /// been training.
+  ///
+  /// Silent by design: it changes what the next answer knows, not what the
+  /// screen shows, so a failure here must not put an error banner over a
+  /// working conversation.
+  Future<void> refreshContext({bool force = false}) async {
+    if (!_isConnected) return;
+
+    final last = _lastContextRefresh;
+    if (!force &&
+        last != null &&
+        DateTime.now().difference(last) < _contextTtl) {
+      return;
+    }
+
+    try {
+      await _chatRepository.refreshContext();
+      _lastContextRefresh = DateTime.now();
+    } catch (e) {
+      debugPrint('ChatViewModel.refreshContext failed — $e');
+    }
+  }
+
   Future<void> sendMessage(String message, String userId, {String? imagePath}) async {
     final userMessage = ChatMessageEntity(
       id: _uuid.v4(),
@@ -110,6 +154,13 @@ class ChatViewModel extends ChangeNotifier {
     _messages = [..._messages, userMessage];
     _isSending = true;
     notifyListeners();
+
+    // After the bubble is on screen, before the question reaches the agent:
+    // the user may have logged a workout in another tab since the last message,
+    // and an answer built on last hour's numbers is worse than a short wait.
+    // WebSocket frames stay ordered, so the rebuilt context is always in place
+    // by the time the message is read.
+    await refreshContext();
 
     try {
       await _sendMessageUsecase(message: message, userId: userId);

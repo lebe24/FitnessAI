@@ -20,6 +20,11 @@ class ChatRepositoryImpl implements ChatRepository {
   }
 
   @override
+  Future<void> refreshContext() async {
+    return await remoteDataSource.refreshContext();
+  }
+
+  @override
   Future<ChatResponseEntity> sendMessage({
     required String message,
     required String userId,

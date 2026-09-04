@@ -11,6 +11,10 @@ abstract class ChatRepository {
   /// Disconnect from the WebSocket chat server
   Future<void> disconnect();
 
+  /// Rebuild the agent's picture of the user — the active plan and the
+  /// training analytics — on an already-open connection.
+  Future<void> refreshContext();
+
   /// Send a message to the chat server
   /// Returns the response from the AI agent
   Future<ChatResponseEntity> sendMessage({

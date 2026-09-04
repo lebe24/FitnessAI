@@ -14,6 +14,7 @@ class FakeChatRepository implements ChatRepository {
 
   bool connectCalled = false;
   bool disconnectCalled = false;
+  int refreshContextCalls = 0;
   String? lastConnectedUserId;
   String? lastSentMessage;
 
@@ -39,6 +40,11 @@ class FakeChatRepository implements ChatRepository {
   Future<void> disconnect() async {
     disconnectCalled = true;
     connected = false;
+  }
+
+  @override
+  Future<void> refreshContext() async {
+    refreshContextCalls++;
   }
 
   @override

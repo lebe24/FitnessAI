@@ -3,20 +3,24 @@ import 'dart:convert';
 
 import 'package:fitness/data/models/chat/chat_message_model.dart';
 import 'package:fitness/data/models/chat/chat_response_model.dart';
-import 'package:fitness/data/models/home/workout_plan_model.dart';
-import 'package:fitness/data/models/storage/stored_fitness_plan_model.dart';
+import 'package:fitness/data/services/chat/agent_context_builder.dart';
 import 'package:fitness/data/services/chat/chat_remote_service.dart';
 import 'package:fitness/ui/core/constants/constant.dart';
-import 'package:hive_flutter/hive_flutter.dart';
+import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 /// WebSocket client for /ws/agent.
 ///
-/// Sends the Supabase JWT on connection so the backend can load the full
-/// user profile, workout plan, sessions, streak, and nutrition logs from
-/// the database — no client-side context assembly needed.
+/// Sends the Supabase JWT so the backend can load the user's profile and
+/// nutrition logs, and sends the device's own view of the active plan and
+/// training analytics alongside it — see [AgentContextBuilder] for why the
+/// client is the better source for those two.
 class AgentWsDataSource implements ChatRemoteDataSource {
+  final AgentContextBuilder _contextBuilder;
+
+  AgentWsDataSource(this._contextBuilder);
+
   WebSocketChannel? _channel;
   StreamSubscription<dynamic>? _subscription;
   final _messageController = StreamController<ChatMessageModel>.broadcast();
@@ -27,7 +31,7 @@ class AgentWsDataSource implements ChatRemoteDataSource {
   Future<void> connect(
     String userId,
     String userName, {
-    Map<String, dynamic>? workoutPlan, // ignored — backend loads from DB
+    Map<String, dynamic>? workoutPlan, // unused — the builder resolves it
   }) async {
     if (_isConnected && _channel != null) return;
     _currentUserId = userId;
@@ -37,15 +41,11 @@ class AgentWsDataSource implements ChatRemoteDataSource {
     await _channel!.ready;
     _isConnected = true;
 
-    // Send userId + JWT + local plan so backend always has current plan data
-    final token =
-        Supabase.instance.client.auth.currentSession?.accessToken ?? '';
-    final localPlan = await _loadLocalPlan();
     _channel!.sink.add(jsonEncode({
-      'type':        'connection',
-      'userId':      userId,
-      'token':       token,
-      if (localPlan != null) 'workoutPlan': localPlan,
+      'type':   'connection',
+      'userId': userId,
+      'token':  _token,
+      ...await _contextBuilder.build(),
     }));
 
     _subscription = _channel!.stream.listen(
@@ -59,31 +59,38 @@ class AgentWsDataSource implements ChatRemoteDataSource {
     );
   }
 
-  Future<Map<String, dynamic>?> _loadLocalPlan() async {
+  /// Re-send the plan and analytics on the open socket.
+  ///
+  /// The context is assembled once at connect, but the chat page is kept alive
+  /// for the life of the app session: without this, logging a workout and
+  /// coming back to the coach leaves it quoting figures from whenever the tab
+  /// was first opened. A `context_update` rebuilds the agent's picture without
+  /// dropping the conversation, which reconnecting would.
+  @override
+  Future<void> refreshContext() async {
+    if (!_isConnected || _channel == null) return;
     try {
-      final box = await Hive.openBox<Map>('fitness_plans');
-      if (box.isEmpty) return null;
-      // Get the most recently updated plan
-      StoredFitnessPlanModel? latest;
-      for (final raw in box.values) {
-        final map = Map<String, dynamic>.from(raw);
-        final plan = StoredFitnessPlanModel.fromJson(map);
-        if (latest == null || plan.updatedAt.isAfter(latest.updatedAt)) {
-          latest = plan;
-        }
-      }
-      if (latest == null) return null;
-      return WorkoutPlanModel.fromEntity(latest.workoutPlan).toJson();
-    } catch (_) {
-      return null;
+      _channel!.sink.add(jsonEncode({
+        'type':   'context_update',
+        'userId': _currentUserId,
+        'token':  _token,
+        ...await _contextBuilder.build(),
+      }));
+    } catch (e) {
+      // A stale context is a worse answer, not a broken chat.
+      debugPrint('AgentWsDataSource.refreshContext failed — $e');
     }
   }
+
+  String get _token =>
+      Supabase.instance.client.auth.currentSession?.accessToken ?? '';
 
   void _onData(dynamic raw) {
     try {
       final json = jsonDecode(raw as String) as Map<String, dynamic>;
       if (json['type'] == 'typing')         return;
       if (json['type'] == 'connection_ack') return;
+      if (json['type'] == 'context_ack')    return;
       if (json['type'] == 'error') {
         _messageController.addError(
           Exception(json['content'] ?? 'Unknown agent error'),

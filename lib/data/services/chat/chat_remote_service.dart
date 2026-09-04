@@ -8,6 +8,10 @@ import 'package:web_socket_channel/web_socket_channel.dart';
 abstract class ChatRemoteDataSource {
   Future<void> connect(String userId, String userName, {Map<String, dynamic>? workoutPlan});
   Future<void> disconnect();
+
+  /// Re-send the user's context on an open connection.
+  Future<void> refreshContext();
+
   Future<ChatResponseModel> sendMessage({required String message, required String userId});
   Stream<ChatMessageModel> get messageStream;
   bool get isConnected;
@@ -90,6 +94,12 @@ class ChatRemoteDataSourceImpl implements ChatRemoteDataSource {
       ));
     }
   }
+
+  /// Nothing to refresh: the onboarding and workout chats send whatever
+  /// context they need with the connection frame and never outlive it, unlike
+  /// the agent chat, which stays mounted for the whole app session.
+  @override
+  Future<void> refreshContext() async {}
 
   @override
   Future<void> disconnect() async {

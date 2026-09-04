@@ -17,6 +17,7 @@ import 'package:fitness/data/services/api/exercise_remote_service.dart';
 import 'package:fitness/data/services/api/supabase_remote_service.dart';
 import 'package:fitness/data/services/api/youtube_remote_service.dart';
 import 'package:fitness/data/services/auth/auth_remote_service.dart';
+import 'package:fitness/data/services/chat/agent_context_builder.dart';
 import 'package:fitness/data/services/chat/agent_ws_service.dart';
 import 'package:fitness/data/services/chat/chat_remote_service.dart';
 import 'package:fitness/data/services/workout_plan/workout_plan_remote_service.dart';
@@ -116,6 +117,10 @@ Future<void> initDI() async {
   // Session reads go straight to Supabase; writes stay on the backend.
   sl.registerLazySingleton<SessionSupabaseSource>(
       () => SessionSupabaseSource(sl<SupabaseClient>()));
+  // Reads the same sessions the analytics page charts, so the coach and the
+  // chart cannot quote different numbers.
+  sl.registerLazySingleton<AgentContextBuilder>(
+      () => AgentContextBuilder(sl<SessionSupabaseSource>()));
 
   sl.registerLazySingleton<ComplimentaryAccess>(
       () => ComplimentaryAccess(sl()));
@@ -257,7 +262,8 @@ Future<void> initDI() async {
   }
 
   ChatViewModel makeAgentViewModel() {
-    final repo = ChatRepositoryImpl(remoteDataSource: AgentWsDataSource());
+    final repo = ChatRepositoryImpl(
+        remoteDataSource: AgentWsDataSource(sl<AgentContextBuilder>()));
     return ChatViewModel(
       connectChatUsecase:    ConnectChatUsecase(repo),
       disconnectChatUsecase: DisconnectChatUsecase(repo),

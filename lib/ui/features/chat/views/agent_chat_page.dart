@@ -14,7 +14,7 @@ import 'package:provider/provider.dart';
 const _suggestions = [
   ("💪", "Show me my workout plan"),
   ("🥗", "What should I eat to lose fat?"),
-  ("🔥", "How is my progress? z"),
+  ("🔥", "How is my progress?"),
   ("📈", "How do I improve my running pace?"),
 ];
 
@@ -27,7 +27,7 @@ class AgentChatPage extends StatefulWidget {
 }
 
 class _AgentChatPageState extends State<AgentChatPage>
-    with AutomaticKeepAliveClientMixin {
+    with AutomaticKeepAliveClientMixin, WidgetsBindingObserver {
   @override
   bool get wantKeepAlive => true;
 
@@ -49,6 +49,7 @@ class _AgentChatPageState extends State<AgentChatPage>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _textController.addListener(_onTextChanged);
     _vm = sl<ChatViewModel>(instanceName: 'agent');
     _vm.addListener(_onVmChange);
@@ -58,8 +59,21 @@ class _AgentChatPageState extends State<AgentChatPage>
   Future<void> _connectChat() async {
     final user = sl<GetCurrentUser>()();
     if (user == null || _disposed) return;
-    // Context is loaded server-side from the DB — just pass userId.
+    // The connection frame carries the user's active plan and training
+    // analytics alongside the JWT — see AgentContextBuilder. The server adds
+    // the profile and nutrition logs it can read for itself.
     await _vm.connect(user.id, user.email ?? 'User');
+  }
+
+  /// This page is never torn down — it sits in the home IndexedStack for the
+  /// life of the app session. Coming back from the background is the one
+  /// moment we can be sure the user may have trained since the coach last
+  /// looked, so the context is rebuilt unconditionally.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && !_disposed) {
+      _vm.refreshContext(force: true);
+    }
   }
 
   void _onTextChanged() {
@@ -172,6 +186,7 @@ class _AgentChatPageState extends State<AgentChatPage>
   @override
   void dispose() {
     _disposed = true;
+    WidgetsBinding.instance.removeObserver(this);
     _textController.removeListener(_onTextChanged);
     _vm.removeListener(_onVmChange);
     _textController.dispose();
@@ -646,7 +661,7 @@ class _SuggestionChip extends StatelessWidget {
 
 // ── Typing indicator ──────────────────────────────────────────────────────────
 
-class _TypingIndicator extends StatelessWidget {
+class _TypingIndicator extends StatelessWidget { 
   const _TypingIndicator();
 
   @override
