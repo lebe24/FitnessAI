@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:fitness/data/services/fitness/body_composition_service.dart';
+import 'package:fitness/data/services/fitness/progress_photo_service.dart';
+import 'package:fitness/ui/features/fitness/views/save_report_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 
@@ -21,16 +23,28 @@ class BodyCompositionResultPage extends StatelessWidget {
   final BodyCompositionResult result;
   final String? imagePath;
 
+  /// False when the report is being read back from Progress Photos.
+  final bool canSave;
+
+  /// Replaces the photo store in tests.
+  final ProgressPhotoService? photos;
+
   const BodyCompositionResultPage({
     super.key,
     required this.result,
     this.imagePath,
+    this.canSave = true,
+    this.photos,
   });
 
   @override
   Widget build(BuildContext context) {
+    final path = imagePath;
     return Scaffold(
       backgroundColor: _kBg,
+      bottomNavigationBar: canSave && path != null
+          ? SaveReportBar(result: result, imagePath: path, photos: photos)
+          : null,
       body: CustomScrollView(
         physics: const BouncingScrollPhysics(),
         slivers: [

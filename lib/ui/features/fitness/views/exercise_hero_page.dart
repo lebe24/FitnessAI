@@ -16,9 +16,9 @@ import 'package:fitness/domain/models/session_volume.dart';
 import 'package:fitness/ui/features/analytic/views/body/body_ui.dart';
 import 'package:fitness/ui/features/fitness/view_models/exercise_coach_view_model.dart';
 import 'package:fitness/ui/features/fitness/views/exercise_detail/add_exercise_sheet.dart';
-import 'package:fitness/ui/features/fitness/views/exercise_detail/coach_card.dart';
+import 'package:fitness/ui/features/fitness/views/exercise_detail/coach_chat.dart';
 import 'package:fitness/ui/features/fitness/views/exercise_detail/detail_widgets.dart';
-import 'package:fitness/ui/features/fitness/views/exercise_detail/session_card.dart';
+import 'package:fitness/ui/features/fitness/views/exercise_detail/performance_card.dart';
 import 'package:fitness/ui/features/fitness/views/exercise_detail/tutorials_tab.dart';
 import 'package:fitness/ui/features/fitness/views/exercise_history_section.dart';
 import 'package:fitness/ui/features/onboarding/views/onboarding_storage.dart';
@@ -36,6 +36,8 @@ import 'package:fitness/ui/core/widgets/premium_gate.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:speech_to_text/speech_to_text.dart' as stt;
+import 'package:fitness/domain/energy/bot_settings.dart';
+import 'package:fitness/ui/features/energy/view_models/bot_settings_controller.dart';
 
 export 'package:fitness/ui/features/fitness/views/exercise_detail/add_exercise_sheet.dart' show ExerciseAddOutcome;
 
@@ -143,7 +145,7 @@ class _ExerciseHeroPageState extends State<ExerciseHeroPage> {
 
   // 0 is My Videos, 1 is Tutorials. Videos exist only where filming does.
   int _tab = videoToolsSupported ? 0 : 1;
-  final _sessionCard = GlobalKey();
+  final _coachChat = GlobalKey<CoachChatState>();
 
   String get _typedSets => [
         for (var i = 0; i < _weightCtls.length; i++)
@@ -467,18 +469,19 @@ class _ExerciseHeroPageState extends State<ExerciseHeroPage> {
     _openLogDialog();
   }
 
-  Future<void> _addExercises(List<Suggestion> picks, String source) async {
+  /// Whether they were added: false if the question was dismissed.
+  Future<bool> _addExercises(List<Suggestion> picks, String source) async {
     final add = widget.onAddExercises;
-    if (add == null || picks.isEmpty) return;
+    if (add == null || picks.isEmpty) return false;
     final toPlan = await showAddExerciseChoice(
       context,
       names: [for (final p in picks) p.exercise.name],
       canAddToPlan: widget.canAddToPlan?.call(),
     );
-    if (toPlan == null || !mounted) return;
+    if (toPlan == null || !mounted) return false;
     final exercises = [for (final p in picks) p.toExercise()];
     final outcome = await add(exercises, toPlan: toPlan);
-    if (!mounted) return;
+    if (!mounted) return false;
     _coach.addedToSession(exercises,
         toPlan: outcome == ExerciseAddOutcome.todayAndPlan, source: source);
     final what = exercises.length == 1 ? exercises.single.name : '${exercises.length} exercises';
@@ -487,7 +490,12 @@ class _ExerciseHeroPageState extends State<ExerciseHeroPage> {
       ExerciseAddOutcome.todayAndPlan => 'Added $what to today and to your plan.',
       ExerciseAddOutcome.planFailed => 'Added $what to today, but your plan could not be saved.',
     });
+    return true;
   }
+
+  /// The bot the person named and chose, which is who coaches here.
+  BotSettings get _bot =>
+      sl.isRegistered<BotSettingsController>() ? sl<BotSettingsController>().value : const BotSettings();
 
   void _snack(String message) {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -554,13 +562,12 @@ class _ExerciseHeroPageState extends State<ExerciseHeroPage> {
     showExerciseHistory(context, history, widget.exercise.name, DateTime.now());
   }
 
+  /// "Add an exercise" is asked of the coach, in its chat.
   Future<void> _suggestFromMenu() async {
-    if (_coach.recommendation == null) await _coach.load();
-    await _coach.suggest();
-    final target = _sessionCard.currentContext;
-    if (target != null && target.mounted) {
-      await Scrollable.ensureVisible(target, duration: const Duration(milliseconds: 300), alignment: 0.1);
-    }
+    // A purchase made just now has only started the chat's first frame.
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted) return;
+    await _coachChat.currentState?.suggest();
   }
 
   // ── Build ─────────────────────────────────────────────────────────────────
@@ -656,6 +663,7 @@ class _ExerciseHeroPageState extends State<ExerciseHeroPage> {
               DetailHeader(onMenu: _openMenu),
               Expanded(
                 child: SingleChildScrollView(
+                  keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
                   padding: const EdgeInsets.fromLTRB(24, 4, 24, 16),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -669,9 +677,12 @@ class _ExerciseHeroPageState extends State<ExerciseHeroPage> {
                       if (_coachLocked)
                         PremiumLockedCard(feature: PremiumFeature.exerciseCoach, onUnlocked: _coach.load)
                       else
-                        ListenableBuilder(
-                          listenable: _coach,
-                          builder: (_, __) => CoachCard(vm: _coach, onUse: _use),
+                        CoachChat(
+                          key: _coachChat,
+                          vm: _coach,
+                          bot: _bot,
+                          onUse: _use,
+                          onAdd: widget.onAddExercises == null ? null : _addExercises,
                         ),
                       const SizedBox(height: 22),
                       _media(),
@@ -683,22 +694,15 @@ class _ExerciseHeroPageState extends State<ExerciseHeroPage> {
                         onRetry: () => _reloadHistory(fresh: true),
                         locked: _historyLocked,
                       ),
-                      if (!_coachLocked) ...[
-                        const SizedBox(height: 14),
-                        ListenableBuilder(
-                          key: _sessionCard,
-                          listenable: _coach,
-                          builder: (_, __) => SessionCard(
-                            vm: _coach,
-                            onAdd: widget.onAddExercises == null ? null : _addExercises,
-                          ),
-                        ),
-                      ],
+                      // History is locked above, with one card to say so.
+                      if (!_historyLocked) PerformanceCard(history: _history),
                     ],
                   ),
                 ),
               ),
-              CompleteExerciseButton(onComplete: _complete),
+              // Out of the way while typing to the coach.
+              if (MediaQuery.viewInsetsOf(context).bottom == 0)
+                CompleteExerciseButton(onComplete: _complete),
             ],
           ),
         ),

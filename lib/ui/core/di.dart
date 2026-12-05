@@ -12,6 +12,8 @@ import 'package:fitness/data/services/fitness/body_scan_storage.dart';
 import 'package:fitness/data/services/coach/checkin_store.dart';
 import 'package:fitness/data/services/coach/exercise_coach_service.dart';
 import 'package:fitness/data/services/progression/coach_review_service.dart';
+import 'package:fitness/data/services/progression/plan_adapt_service.dart';
+import 'package:fitness/data/services/progression/session_note_store.dart';
 import 'package:fitness/ui/features/analytic/view_models/analytics_view_model.dart';
 import 'package:fitness/data/services/progression/progression_store.dart';
 import 'package:fitness/ui/features/progression/view_models/progression_view_model.dart';
@@ -172,7 +174,8 @@ Future<void> initDI() async {
 
   sl.registerLazySingleton<ComplimentaryAccess>(
       () => ComplimentaryAccess(sl()));
-  sl.registerLazySingleton<AccessPolicy>(() => AccessPolicy(sl(), sl()));
+  sl.registerLazySingleton<AccessPolicy>(
+      () => AccessPolicy(sl(), sl(), devUnlocked: AccessPolicy.debugFreePro));
   sl.registerLazySingleton<BillingBootstrap>(
       () => BillingBootstrap(subs: sl(), supabase: sl(), complimentary: sl()));
 
@@ -287,6 +290,8 @@ Future<void> initDI() async {
   // One instance: the home screen and the programs screen show the same
   // update state, and it owns no widgets.
   sl.registerLazySingleton<CoachReviewer>(() => DioCoachReviewer());
+  sl.registerLazySingleton<PlanAdapter>(() => DioPlanAdapter());
+  sl.registerLazySingleton<SessionNoteStore>(() => HiveSessionNoteStore());
   sl.registerLazySingleton<ExerciseCoach>(() => DioExerciseCoach());
   sl.registerLazySingleton<CheckInStore>(() => HiveCheckInStore());
   // ── The energy bot ────────────────────────────────────────────────────────
@@ -297,6 +302,8 @@ Future<void> initDI() async {
         store: HiveProgressionStore(),
         updatePlan: sl(),
         coach: sl<CoachReviewer>(),
+        adapter: sl<PlanAdapter>(),
+        notes: sl<SessionNoteStore>(),
         coachAllowed: () => sl<AccessPolicy>().canUse(PremiumFeature.coachReview),
         activeGoal: () async => (await sl<BodyTrackingRepository>().load()).goal,
       ));
@@ -369,10 +376,6 @@ Future<void> initDI() async {
   sl.registerFactory<ChatViewModel>(
     () => makeChatViewModel('onboarding'),
     instanceName: 'onboarding',
-  );
-  sl.registerFactory<ChatViewModel>(
-    () => makeChatViewModel('workout'),
-    instanceName: 'workout',
   );
   sl.registerFactory<ChatViewModel>(
     () => makeAgentViewModel(),

@@ -3,7 +3,7 @@
 //
 //   flutter run -t lib/exercise_preview.dart -d <device>
 //
-// On web, open a state with ?screen=normal|enough|sore|locked|workout|suggest|range
+// On web, open a state with ?screen=normal|enough|sore|locked|range
 import 'package:fitness/data/models/onboarding/onboarding_data.dart';
 import 'package:fitness/data/models/workout_log/workout_log_model.dart';
 import 'package:fitness/data/services/billing/access_policy.dart';
@@ -130,13 +130,6 @@ void main() {
     allowed: () => pro,
     now: () => _now,
   );
-  if (screen == 'workout' || screen == 'suggest') {
-    coach.load().then((_) async {
-      await coach.askWhy();
-      screen == 'workout' ? await coach.generateWorkout() : await coach.suggest();
-    });
-  }
-
   runApp(MaterialApp(
     debugShowCheckedModeBanner: false,
     theme: ThemeData(brightness: Brightness.dark, scaffoldBackgroundColor: kBodyBg),

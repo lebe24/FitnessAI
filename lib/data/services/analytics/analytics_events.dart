@@ -120,6 +120,8 @@ abstract final class AnalyticsEvents {
   static const planUpdateApplied = 'plan_update_applied'; //             changes, skipped, automatic
   static const planUpdateDismissed = 'plan_update_dismissed';
   static const planUpdateUndone = 'plan_update_undone';
+  static const sessionNoteSaved = 'session_note_saved';
+  static const planNoteAdapted = 'plan_note_adapted'; // outcome, changes
 
   // ── Home screen ────────────────────────────────────────────────────────────
   static const tabViewed = 'tab_viewed'; //                 tab: home | coach | stats | profile
@@ -130,6 +132,15 @@ abstract final class AnalyticsEvents {
   // ── Scans and AI ───────────────────────────────────────────────────────────
   static const mealScanned = 'meal_scanned'; //       success
   static const bodyScanned = 'body_scanned'; //       success
+  static const bodyReportSaved = 'body_report_saved'; // success
+  static const bodyReportOpened = 'body_report_opened';
+
+  // ── Equipment scan ─────────────────────────────────────────────────────────
+  static const equipmentScanStarted = 'equipment_scan_started'; //     image_kb
+  static const equipmentScanCancelled = 'equipment_scan_cancelled'; //  camera closed with no photo
+  static const equipmentScanSucceeded = 'equipment_scan_succeeded'; //  duration_ms, confidence, category, identified, aligned, matched, suggested
+  static const equipmentScanFailed = 'equipment_scan_failed'; //        stage: camera | request | reply, reason, status_code, duration_ms
+  static const equipmentScanAdded = 'equipment_scan_exercises_added'; // count
   static const chatMessageSent = 'chat_message_sent'; // length, has_image
 
   // ── Muscle map ─────────────────────────────────────────────────────────────

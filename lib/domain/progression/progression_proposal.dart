@@ -1,8 +1,5 @@
-/// Draft shape of what the plan-update engine will hand to the UI.
-///
-/// Nothing produces these yet. They exist so the screens can be designed and
-/// reviewed against realistic data before any logic is written; the engine
-/// will be built to emit exactly this, or this will change to fit it.
+/// What a plan update looks like, whether the progression rules proposed it or
+/// the coach built it from a session note.
 library;
 
 import 'package:fitness/domain/models/workout_plan.dart';
@@ -23,6 +20,16 @@ enum ChangeKind {
 
   /// Left as it is, with the reason.
   hold,
+
+  /// Another exercise in this one's place. Only from a session note, as are
+  /// [add] and [remove].
+  swap,
+
+  /// A new exercise on the day.
+  add,
+
+  /// Taken off the day.
+  remove,
 }
 
 /// What the coach said about one proposed change.
@@ -157,6 +164,12 @@ class ProgressionProposal {
   /// One or two sentences from the coach about the update as a whole.
   final String? coachNote;
 
+  /// True when the coach built this from a session note, not from the log.
+  final bool fromNote;
+
+  /// Shown above the changes when the note reported pain.
+  final String? safetyNote;
+
   const ProgressionProposal({
     required this.planName,
     required this.goal,
@@ -170,6 +183,8 @@ class ProgressionProposal {
     required this.changes,
     this.coachState = CoachState.off,
     this.coachNote,
+    this.fromNote = false,
+    this.safetyNote,
   });
 
   ProgressionProposal withCoach({
@@ -190,6 +205,8 @@ class ProgressionProposal {
         changes: changes ?? this.changes,
         coachState: state,
         coachNote: note,
+        fromNote: fromNote,
+        safetyNote: safetyNote,
       );
 
   Iterable<PlannedChange> get actionable => changes.where((c) => !c.isHold);
@@ -216,6 +233,9 @@ class AppliedUpdate {
   final bool wasAutomatic;
   final bool isDeload;
 
+  /// Made from a session note. These do not move the weekly check.
+  final bool fromNote;
+
   /// The split as it was before this update, so it can be undone.
   final WeeklySplit? previous;
 
@@ -226,6 +246,7 @@ class AppliedUpdate {
     required this.highlights,
     this.wasAutomatic = false,
     this.isDeload = false,
+    this.fromNote = false,
     this.previous,
   });
 }

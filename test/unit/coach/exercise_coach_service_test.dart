@@ -69,6 +69,8 @@ void main() {
     test('a workout asks in workout mode; "why" and "suggest" ask for advice', () {
       expect(DioExerciseCoach.toJson(_request(ask: CoachAsk.workout))['mode'], 'workout');
       expect(DioExerciseCoach.toJson(_request(ask: CoachAsk.why))['mode'], 'advice');
+      expect(DioExerciseCoach.toJson(_request(ask: CoachAsk.chat))['mode'], 'chat');
+      expect(DioExerciseCoach.toJson(_request(ask: CoachAsk.why)).containsKey('question'), isFalse);
     });
   });
 

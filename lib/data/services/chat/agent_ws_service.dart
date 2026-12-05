@@ -6,6 +6,7 @@ import 'package:fitness/data/models/chat/chat_response_model.dart';
 import 'package:fitness/data/models/home/workout_plan_model.dart';
 import 'package:fitness/data/models/storage/stored_fitness_plan_model.dart';
 import 'package:fitness/data/services/chat/chat_remote_service.dart';
+import 'package:fitness/data/services/storage/active_plan_storage.dart';
 import 'package:fitness/ui/core/constants/constant.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -22,6 +23,8 @@ class AgentWsDataSource implements ChatRemoteDataSource {
   final _messageController = StreamController<ChatMessageModel>.broadcast();
   bool _isConnected = false;
   String _currentUserId = '';
+  // What the server was last told about the plan, to notice a change.
+  String? _sentPlanJson;
 
   @override
   Future<void> connect(
@@ -41,6 +44,7 @@ class AgentWsDataSource implements ChatRemoteDataSource {
     final token =
         Supabase.instance.client.auth.currentSession?.accessToken ?? '';
     final localPlan = await _loadLocalPlan();
+    _sentPlanJson = localPlan == null ? null : jsonEncode(localPlan);
     _channel!.sink.add(jsonEncode({
       'type':        'connection',
       'userId':      userId,
@@ -63,15 +67,22 @@ class AgentWsDataSource implements ChatRemoteDataSource {
     try {
       final box = await Hive.openBox<Map>('fitness_plans');
       if (box.isEmpty) return null;
-      // Get the most recently updated plan
+      // The program the user chose to train on, as the Workout tab shows it.
+      // Only when none is chosen, or the chosen one was deleted, does the most
+      // recently updated plan stand in. This used to always take the latest,
+      // so the coach could describe a plan the user was not following.
+      final activeId = await ActivePlanStorage.load();
       StoredFitnessPlanModel? latest;
+      StoredFitnessPlanModel? chosen;
       for (final raw in box.values) {
         final map = Map<String, dynamic>.from(raw);
         final plan = StoredFitnessPlanModel.fromJson(map);
+        if (activeId != null && plan.id == activeId) chosen = plan;
         if (latest == null || plan.updatedAt.isAfter(latest.updatedAt)) {
           latest = plan;
         }
       }
+      latest = chosen ?? latest;
       if (latest == null) return null;
       return WorkoutPlanModel.fromEntity(latest.workoutPlan).toJson();
     } catch (_) {
@@ -123,6 +134,15 @@ class AgentWsDataSource implements ChatRemoteDataSource {
   }) async {
     if (!_isConnected || _channel == null) {
       throw Exception('Not connected to agent server');
+    }
+    // The coach tab stays open while the user switches or edits their plan, so
+    // tell the server when the device copy has changed since it was last sent.
+    // Sessions need nothing: the server reads those from the database itself.
+    final plan = await _loadLocalPlan();
+    final planJson = plan == null ? null : jsonEncode(plan);
+    if (plan != null && planJson != _sentPlanJson && _channel != null) {
+      _sentPlanJson = planJson;
+      _channel!.sink.add(jsonEncode({'type': 'context_update', 'workoutPlan': plan}));
     }
     _channel!.sink.add(jsonEncode({'type': 'message', 'content': message}));
     return const ChatResponseModel(message: '', planUpdated: false);

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:fitness/data/models/workout_log/workout_log_model.dart';
 import 'package:fitness/data/services/fitness/progress_photo_service.dart';
+import 'package:fitness/ui/features/analytic/views/progress_report_widgets.dart';
 import 'package:fitness/data/services/workout_log/session_supabase_source.dart';
 import 'package:fitness/data/services/workout_log/workout_log_remote_service.dart';
 import 'package:fitness/ui/core/constants/assets.dart';
@@ -140,8 +141,16 @@ class _StatisticsPageState extends State<StatisticsPage> {
   bool _sessionsLoading = true;
 
   @override
+  void dispose() {
+    ProgressPhotoService.changes.removeListener(_loadPhotos);
+    super.dispose();
+  }
+
+  @override
   void initState() {
     super.initState();
+    // A scan saved from another tab shows up without leaving this one.
+    ProgressPhotoService.changes.addListener(_loadPhotos);
     _loadData();
     _loadPhotos();
     _loadBodyWeight().then((_) => _syncUnit());
@@ -305,7 +314,8 @@ class _StatisticsPageState extends State<StatisticsPage> {
   // ── Progress photos ────────────────────────────────────────────────────────
   Future<void> _loadPhotos() async {
     if (!mounted) return;
-    setState(() => _photosLoading = true);
+    // The spinner is for the first read only, not each change after it.
+    setState(() => _photosLoading = _photos.isEmpty);
     try {
       _photos = await _photoService.getAllPhotos();
     } catch (e) {
@@ -326,7 +336,6 @@ class _StatisticsPageState extends State<StatisticsPage> {
         relativePath: relativePath,
         takenAt: DateTime.now(),
       );
-      await _loadPhotos();
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
@@ -392,10 +401,7 @@ class _StatisticsPageState extends State<StatisticsPage> {
       builder: (_) => _PhotoViewerPage(
         photos: _photos,
         initialIndex: initialIndex,
-        onDelete: (photo) async {
-          await _photoService.deletePhoto(photo);
-          await _loadPhotos();
-        },
+        onDelete: _photoService.deletePhoto,
       ),
     ));
   }
@@ -1013,6 +1019,7 @@ class _PhotoStrip extends StatelessWidget {
               child: Stack(children: [
                 Container(
                   width: 95,
+                  height: 140,
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(14),
                     border: Border.all(
@@ -1023,6 +1030,8 @@ class _PhotoStrip extends StatelessWidget {
                   clipBehavior: Clip.hardEdge,
                   child: Image.file(
                     File(photo.localPath),
+                    width: double.infinity,
+                    height: double.infinity,
                     fit: BoxFit.cover,
                     errorBuilder: (_, __, ___) => Container(
                       color: _kCard2,
@@ -1057,6 +1066,11 @@ class _PhotoStrip extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (photo.report case final report?)
+                  Positioned(
+                    bottom: 6, right: 6,
+                    child: ReportBadge(score: report.physiqueScores.overall),
+                  ),
                 // "Latest" badge on first photo
                 if (isFirst)
                   Positioned(
@@ -1151,7 +1165,9 @@ class _PhotoViewerPageState extends State<_PhotoViewerPage> {
       builder: (_) => AlertDialog(
         backgroundColor: const Color(0xFF111318),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        title: Text('Delete Photo?', style: GoogleFonts.poppins(
+        title: Text(
+            widget.photos[_current].report == null ? 'Delete Photo?' : 'Delete photo and report?',
+            style: GoogleFonts.poppins(
             fontWeight: FontWeight.w700, color: Colors.white)),
         content: Text('This cannot be undone.',
             style: GoogleFonts.inter(color: Colors.white54)),
@@ -1257,6 +1273,10 @@ class _PhotoViewerPageState extends State<_PhotoViewerPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (photo.report case final report?) ...[
+                  ViewReportButton(report: report, imagePath: photo.localPath),
+                  const SizedBox(height: 12),
+                ],
                 Text(
                   DateFormat('EEEE, MMMM d, y').format(photo.takenAt),
                   style: GoogleFonts.poppins(

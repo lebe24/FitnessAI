@@ -7,15 +7,20 @@ import 'package:fitness/data/services/billing/complimentary_access.dart';
 import 'package:fitness/data/services/billing/paywall_service.dart';
 import 'package:fitness/data/services/billing/subscription_service.dart';
 import 'package:fitness/data/services/coach/checkin_store.dart';
+import 'package:fitness/data/services/coach/exercise_coach_service.dart';
+import 'package:fitness/domain/coach/session_load.dart';
 import 'package:fitness/data/services/workout_log/exercise_history_service.dart';
 import 'package:fitness/data/services/workout_log/workout_draft_storage.dart';
 import 'package:fitness/data/services/workout_log/workout_log_remote_service.dart';
 import 'package:fitness/domain/models/workout_plan.dart';
 import 'package:fitness/ui/core/di.dart';
 import 'package:fitness/ui/core/widgets/premium_gate.dart';
+import 'package:fitness/ui/features/energy/views/energy_widgets.dart';
 import 'package:fitness/ui/features/fitness/view_models/exercise_coach_view_model.dart';
 import 'package:fitness/ui/features/fitness/views/exercise_detail/detail_widgets.dart';
 import 'package:fitness/ui/features/fitness/views/exercise_hero_page.dart';
+import 'package:fitness/ui/features/fitness/views/exercise_history_section.dart';
+import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -78,6 +83,7 @@ class _Remote implements WorkoutLogRemoteDataSource {
 
 class _Run {
   final coach = FakeExerciseCoach();
+  late final ExerciseCoachViewModel viewModel;
   final remote = _Remote();
   final added = <(List<Exercise>, bool)>[];
   var completed = 0;
@@ -124,6 +130,7 @@ Future<_Run> _open(
     now: () => coachNow,
   );
 
+  run.viewModel = coach;
   t.view.physicalSize = Size(width, 3200);
   t.view.devicePixelRatio = 1;
   addTearDown(t.view.reset);
@@ -159,8 +166,14 @@ Future<_Run> _open(
   return run;
 }
 
+Finder _in<T>(Finder what) => find.descendant(of: find.byType(T), matching: what);
+
+/// The boxes of the log dialog, not the coach's.
+final _logFields = find.descendant(of: find.byType(Dialog), matching: find.byType(TextField));
+final _composer = find.descendant(of: find.byType(ChatComposer), matching: find.byType(TextField));
+
 List<String> _fields(WidgetTester t) =>
-    t.widgetList<TextField>(find.byType(TextField)).map((f) => f.controller!.text).toList();
+    t.widgetList<TextField>(_logFields).map((f) => f.controller!.text).toList();
 
 void main() {
   setUpAll(() => GoogleFonts.config.allowRuntimeFetching = false);
@@ -175,7 +188,7 @@ void main() {
       for (final label in ['Sets', 'Reps', 'Last weight']) {
         expect(find.text(label), findsOneWidget, reason: label);
       }
-      expect(find.text('60 kg'), findsOneWidget);
+      expect(_in<DetailStats>(find.text('60 kg')), findsOneWidget);
       expect(find.text('Plan target 60 kg · Tap to log your sets'), findsOneWidget);
       expect(find.text('Safety tip'), findsOneWidget);
       expect(find.text('Keep your shoulder blades pinned back.'), findsOneWidget);
@@ -185,10 +198,10 @@ void main() {
 
     testWidgets('history is one line per visit', (t) async {
       await _open(t);
-      expect(find.text('Nov 23'), findsOneWidget);
-      expect(find.text('Nov 16'), findsOneWidget);
+      expect(_in<ExerciseHistorySection>(find.text('Nov 23')), findsOneWidget);
+      expect(_in<ExerciseHistorySection>(find.text('Nov 16')), findsOneWidget);
       expect(find.text('3 × 10 @ 60 kg'), findsNWidgets(2));
-      expect(find.text('Nov 9'), findsOneWidget);
+      expect(_in<ExerciseHistorySection>(find.text('Nov 9')), findsOneWidget);
       expect(find.text('3 × 10 @ 57.5 kg'), findsOneWidget);
     });
 
@@ -201,7 +214,7 @@ void main() {
 
     testWidgets('does not overflow on a narrow phone', (t) async {
       await _open(t, width: 320);
-      await t.tap(find.text('Suggest an exercise'));
+      await t.tap(find.text('Should I add anything?'));
       await t.pumpAndSettle();
       expect(t.takeException(), isNull);
     });
@@ -226,8 +239,8 @@ void main() {
       expect(find.text('Save log'), findsOneWidget);
 
       for (var i = 0; i < 3; i++) {
-        await t.enterText(find.byType(TextField).at(i * 2), '60');
-        await t.enterText(find.byType(TextField).at(i * 2 + 1), '9');
+        await t.enterText(_logFields.at(i * 2), '60');
+        await t.enterText(_logFields.at(i * 2 + 1), '9');
       }
       await t.tap(find.text('Save log'));
       await t.pumpAndSettle();
@@ -240,7 +253,7 @@ void main() {
       await _open(t);
       await t.tap(find.text('Sets'));
       await t.pumpAndSettle();
-      await t.enterText(find.byType(TextField).first, '60');
+      await t.enterText(_logFields.first, '60');
       // Close the dialog without saving.
       await t.tapAt(const Offset(2, 2));
       await t.pumpAndSettle();
@@ -283,58 +296,199 @@ void main() {
       expect(_fields(t), ['62.5', '8-10', '62.5', '8-10', '62.5', '8-10']);
     });
 
-    testWidgets('Ask the coach shows its note and where it came from', (t) async {
+    testWidgets('asking why adds the question, the answer and where it came from', (t) async {
       await _open(t);
-      await t.tap(find.text('Ask the coach'));
+      await t.tap(find.text('Why these numbers?'));
       await t.pumpAndSettle();
       expect(find.text('Coach note about this set.'), findsOneWidget);
       expect(find.text('Written by your AI coach'), findsOneWidget);
-      expect(find.text('Ask again'), findsOneWidget);
+      // Asked once is enough: the question is now a message, not a choice.
+      expect(find.widgetWithText(ReplyChip, 'Why these numbers?'), findsNothing);
+      expect(find.text('Why these numbers?'), findsOneWidget);
     });
 
-    testWidgets('the session card counts today and offers more', (t) async {
-      await _open(t);
-      expect(find.text('Today\'s session'), findsOneWidget);
-      expect(find.text('Room for a bit more'), findsOneWidget);
-      expect(find.text('3 sets today'), findsOneWidget);
-      expect(find.text('Suggest an exercise'), findsOneWidget);
-      expect(find.text('Generate extra workout'), findsOneWidget);
-    });
-
-    testWidgets('very sore says stop but still lets you carry on', (t) async {
-      await _open(t);
-      await t.tap(find.text('Very sore'));
-      await t.pumpAndSettle();
-      expect(find.text('Call it here'), findsOneWidget);
-      expect(find.text('Want to do more anyway?'), findsOneWidget);
-
-      await t.tap(find.text('Suggest an exercise'));
-      await t.pumpAndSettle();
-      expect(find.text('Add'), findsNWidgets(2));
-    });
-
-    testWidgets('a suggestion can be added just for today', (t) async {
+    testWidgets('when the coach cannot be reached it explains, without repeating itself', (t) async {
       final run = await _open(t);
-      await t.tap(find.text('Suggest an exercise'));
+      run.coach.error = ExerciseCoachError.premiumRequired;
+      final reason = run.viewModel.recommendation!.reason;
+      await t.tap(find.text('Why these numbers?'));
       await t.pumpAndSettle();
-      expect(find.text('Coach advice about the session.'), findsOneWidget);
-      await t.tap(find.text('Add').first);
+      expect(find.text(reason), findsOneWidget);
+      expect(find.textContaining('Nov 23: 3 × 10 @ 60 kg'), findsOneWidget);
+      expect(find.textContaining('Your Pro access could not be confirmed'), findsOneWidget);
+
+      run.coach.error = null;
+      await t.tap(find.text('Try the coach again'));
+      await t.pumpAndSettle();
+      expect(find.text('Coach note about this set.'), findsOneWidget);
+    });
+
+    testWidgets('the numbers can be taken while a reply is on its way', (t) async {
+      final run = await _open(t);
+      run.coach.gate = Completer<void>();
+      await t.tap(find.text('Why these numbers?'));
+      await t.pump();
+      await t.pump(const Duration(milliseconds: 400));
+      expect(find.text('BeFit Bot is thinking…'), findsOneWidget);
+      expect(find.widgetWithText(ReplyChip, 'Use this'), findsOneWidget);
+      expect(find.widgetWithText(ReplyChip, 'Should I add anything?'), findsNothing);
+      run.coach.gate!.complete();
+      await t.pumpAndSettle();
+      expect(find.text('Coach note about this set.'), findsOneWidget);
+    });
+
+    testWidgets('how you feel is asked with choices and answered', (t) async {
+      final run = await _open(t);
+      await t.tap(find.text('How I feel today'));
+      await t.pumpAndSettle();
+      expect(find.text('How do you feel today?'), findsOneWidget);
+      await t.tap(find.widgetWithText(ReplyChip, 'Very sore'));
+      await t.pumpAndSettle();
+      expect(run.viewModel.soreness, Soreness.verySore);
+      expect(find.textContaining('Call it here. '), findsOneWidget);
+      expect(find.widgetWithText(ReplyChip, 'Use this'), findsOneWidget);
+    });
+
+    testWidgets('suggestions become choices, and backing out says nothing', (t) async {
+      final run = await _open(t);
+      await t.tap(find.text('Should I add anything?'));
+      await t.pumpAndSettle();
+      final name = run.viewModel.suggestions!.first.exercise.name;
+      await t.tap(find.widgetWithText(ReplyChip, 'Add $name'));
+      await t.pumpAndSettle();
+      await t.tapAt(const Offset(10, 10));
+      await t.pumpAndSettle();
+      expect(run.added, isEmpty);
+      expect(find.textContaining('Done.'), findsNothing);
+
+      await t.tap(find.widgetWithText(ReplyChip, 'Add $name'));
       await t.pumpAndSettle();
       await t.tap(find.text('Just today'));
       await t.pumpAndSettle();
-
-      expect(run.added.single.$1, hasLength(1));
-      expect(run.added.single.$2, isFalse);
-      expect(find.textContaining('to today\'s workout.'), findsOneWidget);
-      expect(find.text('Add'), findsOneWidget); // the added one has gone
+      expect(run.added.single.$1.single.name, name);
+      expect(find.text('Done. $name added.'), findsOneWidget);
+      expect(find.widgetWithText(ReplyChip, 'Add $name'), findsNothing);
     });
 
-    testWidgets('or to the plan as well', (t) async {
+    testWidgets('a finisher is added in one go', (t) async {
       final run = await _open(t);
-      await t.tap(find.text('Suggest an exercise'));
+      await t.tap(find.text('Build me a finisher'));
       await t.pumpAndSettle();
-      await t.tap(find.text('Add').first);
+      await t.tap(find.widgetWithText(ReplyChip, 'Add all 3 to today'));
       await t.pumpAndSettle();
+      await t.tap(find.text('Just today'));
+      await t.pumpAndSettle();
+      expect(run.added.single.$1, hasLength(3));
+      expect(find.text('Done. 3 exercises added.'), findsOneWidget);
+    });
+
+    testWidgets('a typed question is sent and answered', (t) async {
+      final run = await _open(t);
+      await t.enterText(_composer, '  How long should I rest?  ');
+      await t.pump();
+      await t.tap(find.bySemanticsLabel('Send'));
+      await t.pumpAndSettle();
+      final sent = run.coach.requests.single;
+      expect(sent.ask, CoachAsk.chat);
+      expect(sent.question, 'How long should I rest?');
+      expect(sent.botName, 'BeFit Bot');
+      expect(sent.conversation, isEmpty);
+      expect(find.text('How long should I rest?'), findsOneWidget);
+      expect(find.text('Coach note about this set.'), findsOneWidget);
+      expect(t.widget<TextField>(_composer).controller!.text, isEmpty);
+
+      // What was said goes with the next question.
+      await t.enterText(_composer, 'And after that?');
+      await t.testTextInput.receiveAction(TextInputAction.send);
+      await t.pumpAndSettle();
+      expect(run.coach.requests.last.conversation.map((c) => c.text),
+          ['How long should I rest?', 'Coach note about this set.']);
+    });
+
+    testWidgets('nothing is sent for an empty box or while a reply is coming', (t) async {
+      final run = await _open(t);
+      await t.enterText(_composer, '   ');
+      await t.testTextInput.receiveAction(TextInputAction.send);
+      await t.pump();
+      expect(run.coach.requests, isEmpty);
+
+      run.coach.gate = Completer<void>();
+      await t.enterText(_composer, 'First');
+      await t.testTextInput.receiveAction(TextInputAction.send);
+      await t.pump();
+      await t.enterText(_composer, 'Second');
+      await t.testTextInput.receiveAction(TextInputAction.send);
+      await t.pump();
+      expect(run.coach.requests, hasLength(1));
+      // Kept, to send once the first is answered.
+      expect(t.widget<TextField>(_composer).controller!.text, 'Second');
+      run.coach.gate!.complete();
+      await t.pumpAndSettle();
+    });
+
+    testWidgets('a question that cannot be answered says why', (t) async {
+      final run = await _open(t);
+      run.coach.error = ExerciseCoachError.premiumRequired;
+      await t.enterText(_composer, 'Can I go heavier?');
+      await t.testTextInput.receiveAction(TextInputAction.send);
+      await t.pumpAndSettle();
+      expect(find.textContaining('couldn\'t confirm your Pro access'), findsOneWidget);
+    });
+
+    testWidgets('the complete button makes way for the keyboard', (t) async {
+      await _open(t);
+      expect(find.text('Complete exercise'), findsOneWidget);
+      t.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await t.pumpAndSettle();
+      expect(find.text('Complete exercise'), findsNothing);
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('start over clears the conversation', (t) async {
+      await _open(t);
+      await t.tap(find.text('Why these numbers?'));
+      await t.pumpAndSettle();
+      await t.tap(find.byTooltip('Start over'));
+      await t.pumpAndSettle();
+      expect(find.text('Coach note about this set.'), findsNothing);
+      expect(find.byTooltip('Start over'), findsNothing);
+    });
+
+    testWidgets('a long conversation fits a narrow phone', (t) async {
+      await _open(t, width: 320);
+      for (final choice in ['Why these numbers?', 'How I feel today', 'A bit sore', 'Build me a finisher']) {
+        await t.tap(find.widgetWithText(ReplyChip, choice));
+        await t.pumpAndSettle();
+      }
+      expect(t.takeException(), isNull);
+    });
+
+    /// Asks the coach what to add and taps the first one offered.
+    Future<String> tapFirstSuggestion(WidgetTester t, _Run run) async {
+      await t.tap(find.text('Should I add anything?'));
+      await t.pumpAndSettle();
+      final name = run.viewModel.suggestions!.first.exercise.name;
+      await t.tap(find.widgetWithText(ReplyChip, 'Add $name'));
+      await t.pumpAndSettle();
+      return name;
+    }
+
+    testWidgets('very sore says stop but still lets you carry on', (t) async {
+      final run = await _open(t);
+      await t.tap(find.text('How I feel today'));
+      await t.pumpAndSettle();
+      await t.tap(find.widgetWithText(ReplyChip, 'Very sore'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Should I add anything?'));
+      await t.pumpAndSettle();
+      for (final s in run.viewModel.suggestions!) {
+        expect(find.widgetWithText(ReplyChip, 'Add ${s.exercise.name}'), findsOneWidget);
+      }
+    });
+
+    testWidgets('an addition can go to the plan as well', (t) async {
+      final run = await _open(t);
+      await tapFirstSuggestion(t, run);
       await t.tap(find.text('Also add to my plan'));
       await t.pumpAndSettle();
       expect(run.added.single.$2, isTrue);
@@ -343,10 +497,7 @@ void main() {
 
     testWidgets('the plan choice is off when this is not a plan day', (t) async {
       final run = await _open(t, planMatches: false);
-      await t.tap(find.text('Suggest an exercise'));
-      await t.pumpAndSettle();
-      await t.tap(find.text('Add').first);
-      await t.pumpAndSettle();
+      await tapFirstSuggestion(t, run);
       expect(find.text('This workout is not a day in your saved plan.'), findsOneWidget);
       await t.tap(find.text('Also add to my plan'), warnIfMissed: false);
       await t.pumpAndSettle();
@@ -354,46 +505,68 @@ void main() {
     });
 
     testWidgets('a plan that could not be saved is reported', (t) async {
-      await _open(t, outcome: ExerciseAddOutcome.planFailed);
-      await t.tap(find.text('Suggest an exercise'));
-      await t.pumpAndSettle();
-      await t.tap(find.text('Add').first);
-      await t.pumpAndSettle();
+      final run = await _open(t, outcome: ExerciseAddOutcome.planFailed);
+      await tapFirstSuggestion(t, run);
       await t.tap(find.text('Also add to my plan'));
       await t.pumpAndSettle();
       expect(find.textContaining('your plan could not be saved'), findsOneWidget);
     });
 
-    testWidgets('dismissing the choice adds nothing', (t) async {
-      final run = await _open(t);
-      await t.tap(find.text('Suggest an exercise'));
-      await t.pumpAndSettle();
-      await t.tap(find.text('Add').first);
-      await t.pumpAndSettle();
-      await t.tapAt(const Offset(10, 10));
-      await t.pumpAndSettle();
-      expect(run.added, isEmpty);
-    });
-
-    testWidgets('a generated workout is added all at once', (t) async {
-      final run = await _open(t);
-      await t.tap(find.text('Generate extra workout'));
-      await t.pumpAndSettle();
-      expect(find.text('Extra workout'), findsOneWidget);
-      await t.tap(find.text('Add all 3'));
-      await t.pumpAndSettle();
-      expect(find.text('Add 3 exercises?'), findsOneWidget);
-      await t.tap(find.text('Just today'));
-      await t.pumpAndSettle();
-      expect(run.added.single.$1, hasLength(3));
-    });
-
-    testWidgets('suggestions have no add button when the page cannot add', (t) async {
+    testWidgets('suggestions have no add choice when the page cannot add', (t) async {
       await _open(t, canAdd: false);
-      await t.tap(find.text('Suggest an exercise'));
+      await t.tap(find.text('Should I add anything?'));
       await t.pumpAndSettle();
-      expect(find.text('Suggestions'), findsOneWidget);
-      expect(find.text('Add'), findsNothing);
+      expect(find.text('Coach advice about the session.'), findsOneWidget);
+      expect(find.textContaining('Add '), findsNothing);
+    });
+
+    testWidgets('"Add an exercise" in the menu asks the coach', (t) async {
+      final run = await _open(t);
+      await t.tap(find.bySemanticsLabel('More options'));
+      await t.pumpAndSettle();
+      await t.tap(find.text('Add an exercise'));
+      await t.pumpAndSettle();
+      expect(run.coach.requests.single.ask, CoachAsk.suggest);
+      expect(find.text('Coach advice about the session.'), findsOneWidget);
+    });
+  });
+
+  group('performance', () {
+    testWidgets('replaces the session card with a chart of the logs', (t) async {
+      await _open(t);
+      expect(find.text('Today\'s session'), findsNothing);
+      expect(find.text('Performance'), findsOneWidget);
+      expect(find.byType(LineChart), findsOneWidget);
+      expect(find.text('Latest, Nov 23'), findsOneWidget);
+      expect(find.text('Up 2.5 kg since Nov 9'), findsOneWidget);
+      expect(find.text('Best 60 kg on Nov 16'), findsOneWidget);
+      expect(find.text('10 × 60 kg · 10 × 60 kg · 10 × 60 kg'), findsOneWidget);
+    });
+
+    testWidgets('the measure can be changed', (t) async {
+      await _open(t);
+      await t.tap(find.text('Volume'));
+      await t.pumpAndSettle();
+      expect(find.text('1,800 kg'), findsOneWidget);
+      expect(find.text('Up 75 kg since Nov 9'), findsOneWidget);
+      await t.tap(find.text('Est. 1-rep max'));
+      await t.pumpAndSettle();
+      expect(find.text('80 kg'), findsOneWidget);
+    });
+
+    testWidgets('tapping the chart shows that day', (t) async {
+      await _open(t);
+      expect(find.text('Nov 9 · 57.5 kg'), findsNothing);
+      final box = t.getRect(find.byType(LineChart));
+      // The first point sits just right of the axis labels, at the bottom.
+      await t.tapAt(Offset(box.left + 46, box.bottom - 4));
+      await t.pumpAndSettle();
+      expect(find.text('Nov 9 · 57.5 kg'), findsOneWidget);
+    });
+
+    testWidgets('fits a narrow phone', (t) async {
+      await _open(t, width: 320);
+      expect(t.takeException(), isNull);
     });
   });
 
@@ -402,8 +575,8 @@ void main() {
     Future<void> typeAndClose(WidgetTester t, {String weight = '60', String reps = '9'}) async {
       await t.tap(find.text('Sets'));
       await t.pumpAndSettle();
-      await t.enterText(find.byType(TextField).at(0), weight);
-      await t.enterText(find.byType(TextField).at(1), reps);
+      await t.enterText(_logFields.at(0), weight);
+      await t.enterText(_logFields.at(1), reps);
       await t.tapAt(const Offset(2, 2));
       await t.pumpAndSettle();
     }
@@ -412,8 +585,8 @@ void main() {
       await t.tap(find.text('Sets'));
       await t.pumpAndSettle();
       for (var i = 0; i < 3; i++) {
-        await t.enterText(find.byType(TextField).at(i * 2), weight);
-        await t.enterText(find.byType(TextField).at(i * 2 + 1), '9');
+        await t.enterText(_logFields.at(i * 2), weight);
+        await t.enterText(_logFields.at(i * 2 + 1), '9');
       }
       await t.tap(find.text('Save log'));
       await t.pumpAndSettle();
@@ -543,7 +716,7 @@ void main() {
       expect(find.descendant(of: find.byType(DetailStats), matching: find.byIcon(Icons.lock_outline_rounded)),
           findsOneWidget);
       expect(find.text('60 kg'), findsNothing);
-      expect(find.text('Today\'s session'), findsNothing);
+      expect(find.text('Performance'), findsNothing);
       expect(run.sessionReads, 0);
       expect(run.coach.requests, isEmpty);
     });
@@ -592,7 +765,7 @@ void main() {
       await t.pumpAndSettle();
       await t.tap(find.text('Sets'));
       await t.pumpAndSettle();
-      await t.enterText(find.byType(TextField).first, '42');
+      await t.enterText(_logFields.first, '42');
       expect(published.last.first.weight, '42');
     });
   });

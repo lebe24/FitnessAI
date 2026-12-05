@@ -246,7 +246,7 @@ class _Replies extends StatelessWidget {
   }
 }
 
-/// The input card and round send button of the coach chat.
+/// The composer, asking for whatever the bot is waiting on.
 class _Composer extends StatelessWidget {
   final TextEditingController controller;
   final EnergyChatController chat;
@@ -270,75 +270,14 @@ class _Composer extends StatelessWidget {
       top: false,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 6, 16, 12),
-        child: Container(
-          padding: const EdgeInsets.fromLTRB(4, 4, 6, 4),
-          decoration: BoxDecoration(
-            color: const Color(0xFF121620),
-            borderRadius: BorderRadius.circular(28),
-            border: Border.all(color: const Color(0xFF2A2F3D)),
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: controller,
-                  onSubmitted: (_) => onSend(),
-                  textInputAction: TextInputAction.send,
-                  keyboardType: chat.waitingFor == EnergyQuestion.none
-                      ? TextInputType.text
-                      : const TextInputType.numberWithOptions(decimal: true),
-                  maxLength: 300,
-                  style: bodyText(15),
-                  cursorColor: kBodyLime,
-                  decoration: InputDecoration(
-                    hintText: hint,
-                    hintStyle: bodyText(15, color: kBodyMuted),
-                    counterText: '',
-                    border: InputBorder.none,
-                    enabledBorder: InputBorder.none,
-                    focusedBorder: InputBorder.none,
-                    filled: false,
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                  ),
-                ),
-              ),
-              ListenableBuilder(
-                listenable: controller,
-                builder: (_, __) {
-                  final ready = controller.text.trim().isNotEmpty && !chat.typing;
-                  return Semantics(
-                    button: true,
-                    enabled: ready,
-                    label: 'Send',
-                    child: GestureDetector(
-                      onTap: ready ? onSend : null,
-                      child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 200),
-                        width: 40,
-                        height: 40,
-                        decoration: BoxDecoration(
-                          color: ready ? kBodyLime : const Color(0xFF1A2332),
-                          shape: BoxShape.circle,
-                          boxShadow: ready
-                              ? [
-                                  BoxShadow(
-                                    color: kBodyLime.withValues(alpha: 0.3),
-                                    blurRadius: 14,
-                                    offset: const Offset(0, 4),
-                                  )
-                                ]
-                              : null,
-                        ),
-                        child: Icon(Icons.arrow_upward_rounded,
-                            size: 18, color: ready ? Colors.black : kBodyMuted),
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ],
-          ),
+        child: ChatComposer(
+          controller: controller,
+          hint: hint,
+          onSend: onSend,
+          busy: chat.typing,
+          keyboardType: chat.waitingFor == EnergyQuestion.none
+              ? TextInputType.text
+              : const TextInputType.numberWithOptions(decimal: true),
         ),
       ),
     );

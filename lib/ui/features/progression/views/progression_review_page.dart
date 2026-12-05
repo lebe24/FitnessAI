@@ -110,10 +110,18 @@ class _ProgressionReviewPageState extends State<ProgressionReviewPage> {
               physics: const BouncingScrollPhysics(),
               padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
               children: [
-                _SummaryCard(proposal: p),
-                if (p.isDeload) ...[const SizedBox(height: 12), const _DeloadBanner()],
-                const SizedBox(height: 12),
-                const _HowWeDecide(),
+                if (p.safetyNote case final safety?) ...[
+                  _SafetyBanner(text: safety),
+                  const SizedBox(height: 12),
+                ],
+                if (p.fromNote)
+                  _NoteSummaryCard(proposal: p)
+                else ...[
+                  _SummaryCard(proposal: p),
+                  if (p.isDeload) ...[const SizedBox(height: 12), const _DeloadBanner()],
+                  const SizedBox(height: 12),
+                  const _HowWeDecide(),
+                ],
                 for (final entry in groups.entries) ...[
                   const SizedBox(height: 22),
                   _DayHeader(
@@ -288,6 +296,74 @@ class _SummaryCard extends StatelessWidget {
             const SizedBox(height: 14),
             _CoachStatus(proposal: proposal),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+/// The top of an update the coach built from a session note.
+class _NoteSummaryCard extends StatelessWidget {
+  final ProgressionProposal proposal;
+  const _NoteSummaryCard({required this.proposal});
+
+  @override
+  Widget build(BuildContext context) {
+    final n = proposal.actionable.length;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        color: kProgCard,
+        borderRadius: BorderRadius.circular(24),
+        border: Border.all(color: kProgLime.withValues(alpha: 0.25)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.edit_note_rounded, size: 18, color: kProgLime),
+              const SizedBox(width: 8),
+              Text('FROM YOUR SESSION NOTE',
+                  style: progBody(11, color: kProgLime, weight: FontWeight.w700).copyWith(letterSpacing: 1.1)),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Text(n == 1 ? '1 suggested change' : '$n suggested changes', style: progHeading(19)),
+          const SizedBox(height: 6),
+          Text(proposal.coachNote ?? 'Suggested by your coach from how the session went.',
+              style: progBody(13, color: kProgMuted, height: 1.45)),
+          const SizedBox(height: 10),
+          Text('Untick anything you want to keep as it is.',
+              style: progBody(12, color: kProgMuted, weight: FontWeight.w600)),
+        ],
+      ),
+    );
+  }
+}
+
+class _SafetyBanner extends StatelessWidget {
+  final String text;
+  const _SafetyBanner({required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: kProgAmber.withValues(alpha: 0.09),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: kProgAmber.withValues(alpha: 0.3)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.health_and_safety_rounded, color: kProgAmber, size: 20),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text(text, style: progBody(12.5, color: Colors.white.withValues(alpha: 0.85), height: 1.45)),
+          ),
         ],
       ),
     );
@@ -692,7 +768,7 @@ class _ApplyBar extends StatelessWidget {
         : chosen == 0
         ? 'Nothing selected'
         : chosen == total
-            ? 'Apply all $total changes'
+            ? (total == 1 ? 'Apply 1 change' : 'Apply all $total changes')
             : 'Apply $chosen of $total changes';
     return Container(
       decoration: const BoxDecoration(
@@ -775,7 +851,7 @@ class _AppliedBar extends StatelessWidget {
                       children: [
                         Text('Plan updated to v$version', style: progBody(15, weight: FontWeight.w700)),
                         const SizedBox(height: 2),
-                        Text('Your next sessions use the new targets.',
+                        Text('Your next sessions use the updated plan.',
                             style: progBody(12, color: kProgMuted)),
                       ],
                     ),

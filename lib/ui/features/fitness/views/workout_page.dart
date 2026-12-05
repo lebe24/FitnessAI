@@ -6,6 +6,7 @@ import 'package:fitness/ui/features/energy/views/workout_complete_dialog.dart';
 import 'package:fitness/data/services/workout_log/exercise_history_service.dart';
 import 'dart:io';
 import 'package:fitness/data/models/equipment_scan_model.dart';
+import 'package:fitness/data/services/fitness/equipment_scan_log.dart';
 import 'package:fitness/data/services/fitness/equipment_scan_service.dart';
 import 'package:fitness/data/services/fitness/exercise_advisor_service.dart';
 import 'package:fitness/data/services/fitness/workout_session_analysis_service.dart';
@@ -13,10 +14,15 @@ import 'package:fitness/data/services/workout_log/workout_log_remote_service.dar
 import 'package:fitness/data/services/workout_log/workout_draft_storage.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:fitness/ui/core/di.dart';
-import 'package:fitness/ui/features/chat/view_models/chat_view_model.dart';
 import 'package:fitness/domain/use_cases/auth/get_current_user.dart';
 import 'package:fitness/ui/features/fitness/view_models/fitness_view_model.dart';
-import 'package:fitness/ui/features/fitness/views/fitness_page_method.dart';
+import 'package:fitness/data/services/analytics/plan_analytics.dart';
+import 'package:fitness/data/services/progression/session_note_store.dart';
+import 'package:fitness/domain/progression/session_note.dart';
+import 'package:fitness/ui/features/progression/view_models/progression_view_model.dart';
+import 'package:fitness/ui/features/progression/views/progression_entry_section.dart';
+import 'package:fitness/ui/features/progression/views/session_note_button.dart';
+import 'package:fitness/ui/features/progression/views/session_note_sheet.dart';
 import 'package:provider/provider.dart';
 import 'package:fitness/ui/features/fitness/views/exercise_hero_page.dart';
 import 'package:fitness/domain/models/workout_plan.dart';
@@ -36,8 +42,6 @@ const _kBorder    = Color(0xFF1E2330);
 const _kDimWhite  = Color(0x80FFFFFF);
 const _kGreen     = Color(0xFF4CAF50);
 
-enum AiChat { none, active }
-
 class WorkoutPage extends StatefulWidget {
   final WorkoutDay? workoutDay;
   final DateTime?   date;
@@ -50,7 +54,8 @@ class WorkoutPage extends StatefulWidget {
 
 class _WorkoutPageState extends State<WorkoutPage> {
   // ─── State ────────────────────────────────────────────────────────────────────
-  AiChat _aiChatState = AiChat.none;
+  /// What the user said about this session, once they have.
+  SessionNote? _note;
   final Set<int> _completedExercises = {};
   int _currentExerciseIndex = 0;
   late List<Exercise> _localExercises;
@@ -67,10 +72,7 @@ class _WorkoutPageState extends State<WorkoutPage> {
   /// Exercises were added to this day, which the draft has to keep.
   bool _listChanged = false;
 
-  final TextEditingController _messageController    = TextEditingController();
   final TextEditingController _durationController   = TextEditingController();
-  final ScrollController      _chatScrollController = ScrollController();
-  late final ChatViewModel    _chatViewModel;
 
   final _workoutLog     = sl<WorkoutLogRemoteDataSource>();
   final _getCurrentUser = sl<GetCurrentUser>();
@@ -88,11 +90,11 @@ class _WorkoutPageState extends State<WorkoutPage> {
   void initState() {
     super.initState();
     _localExercises = List.of(widget.workoutDay?.exercises ?? []);
-    _chatViewModel = sl<ChatViewModel>(instanceName: 'workout');
     if (_localExercises.isEmpty) {
       _currentExerciseIndex = -1;
     }
     _restoreDraft();
+    _loadNote();
   }
 
   /// Reload an in-progress workout for this date, if one survived a restart.
@@ -136,10 +138,7 @@ class _WorkoutPageState extends State<WorkoutPage> {
 
   @override
   void dispose() {
-    _chatViewModel.disconnect();
-    _messageController.dispose();
     _durationController.dispose();
-    _chatScrollController.dispose();
     super.dispose();
   }
 
@@ -160,75 +159,71 @@ class _WorkoutPageState extends State<WorkoutPage> {
     return '${months[d.month - 1]} ${d.day}, ${d.year}';
   }
 
-  // ─── Chat ─────────────────────────────────────────────────────────────────────
-  void _scrollChatToBottom() {
-    if (_chatScrollController.hasClients) {
-      _chatScrollController.animateTo(
-        _chatScrollController.position.maxScrollExtent,
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeOut,
+  // ─── Session note ────────────────────────────────────────────────────────────
+  /// The note as it would be written now: what was said before, and what has
+  /// been done so far.
+  SessionNote _noteNow(SessionNote? said) => SessionNote(
+        date: _workoutDate,
+        day: widget.workoutDay?.day ?? 'Today',
+        focus: widget.workoutDay?.focus ?? '',
+        effort: said?.effort,
+        flags: said?.flags ?? const {},
+        text: said?.text ?? '',
+        done: [
+          for (var i = 0; i < _exercises.length; i++)
+            if (_isDone(i)) _exercises[i].name
+        ],
+        skipped: [
+          for (var i = 0; i < _exercises.length; i++)
+            if (!_isDone(i)) _exercises[i].name
+        ],
       );
+
+  Future<void> _loadNote() async {
+    try {
+      final note = await sl<SessionNoteStore>().load(_noteNow(null).key);
+      if (mounted && note != null) setState(() => _note = note);
+    } catch (e) {
+      debugPrint('Session note not loaded: $e');
     }
   }
 
-  void _sendChatMessage(String text, {String? imagePath}) {
-    final userId = _getCurrentUser()?.id ?? '';
-    if (userId.isEmpty) return;
-    _chatViewModel.sendMessage(text, userId, imagePath: imagePath);
-    _scrollChatToBottom();
-  }
-
-  void _toggleAiChat() {
-    if (_aiChatState == AiChat.none) {
-      setState(() => _aiChatState = AiChat.active);
-      _showChatModal();
-    } else {
-      setState(() => _aiChatState = AiChat.none);
-      if (Navigator.of(context).canPop()) Navigator.of(context).pop();
-    }
-  }
-
-  void _showChatModal() {
-    final user   = _getCurrentUser();
-    final userId = user?.id ?? '';
-    if (userId.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Please sign in to use chat')),
-      );
-      setState(() => _aiChatState = AiChat.none);
-      return;
-    }
-
-    Map<String, dynamic>? planData;
-    if (_exercises.isNotEmpty) {
-      planData = {
-        'exercises': _exercises.map((e) => {
-          'name': e.name, 'sets': e.sets, 'reps': e.reps,
-          if (e.notes != null) 'notes': e.notes,
-        }).toList(),
-        if (widget.workoutDay != null) 'day':   widget.workoutDay!.day,
-        if (widget.workoutDay != null) 'focus': widget.workoutDay!.focus,
-        if (widget.workoutDay?.tip != null) 'tip': widget.workoutDay!.tip,
-        if (widget.date != null) 'date': widget.date!.toIso8601String(),
-      };
-    }
-
-    _chatViewModel.connect(userId, user?.name ?? 'Guest', workoutPlan: planData);
-
-    chatModal(
+  Future<void> _openSessionNote() async {
+    // Only a day of the active plan has something for the coach to change.
+    final inPlan = await _canAddToPlan();
+    if (!mounted) return;
+    final ready = await showModalBottomSheet<bool>(
       context: context,
-      chatViewModel: _chatViewModel,
-      userId: userId,
-      onClose: () => setState(() => _aiChatState = AiChat.none),
-      onSendMessage: _sendChatMessage,
-      scrollController: _chatScrollController,
-      messageController: _messageController,
-      scrollToBottom: _scrollChatToBottom,
-    ).then((_) {
-      if (_aiChatState == AiChat.active) {
-        setState(() => _aiChatState = AiChat.none);
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (_) => SessionNoteSheet(
+        note: _noteNow(_note),
+        blocked: inPlan
+            ? null
+            : 'This day is not part of your active program, so the note is only saved.',
+        onSave: (note) async {
+          await sl<SessionNoteStore>().save(note);
+          PlanAnalytics.noteSaved();
+          if (mounted) setState(() => _note = note.isEmpty ? null : note);
+        },
+        onAskCoach: _askCoach,
+      ),
+    );
+    if (ready != true || !mounted) return;
+    openPlanUpdate(context, sl<ProgressionViewModel>(), context.read<FitnessViewModel>());
+  }
+
+  Future<NoteReply> _askCoach(SessionNote note) async {
+    if (!sl<AccessPolicy>().canUse(PremiumFeature.coachReview)) {
+      await requirePremium(context, PremiumFeature.coachReview, () {});
+      if (!sl<AccessPolicy>().canUse(PremiumFeature.coachReview)) {
+        return const NoteReply(NoteOutcome.locked);
       }
-    });
+    }
+    if (!mounted) return const NoteReply(NoteOutcome.unavailable);
+    final plan = context.read<FitnessViewModel>().activePlan;
+    if (plan == null) return const NoteReply(NoteOutcome.unavailable);
+    return sl<ProgressionViewModel>().adaptFromNote(plan: plan, note: note);
   }
 
   // ─── Reordering ─────────────────────────────────────────────────────────────
@@ -553,9 +548,9 @@ class _WorkoutPageState extends State<WorkoutPage> {
 
     return Scaffold(
       backgroundColor: Colors.black,
-      floatingActionButton: _AiCoachFab(
-        isActive: _aiChatState == AiChat.active,
-        onTap: _toggleAiChat,
+      floatingActionButton: SessionNoteButton(
+        hasNote: _note != null,
+        onTap: _openSessionNote,
       ),
       body: Container(
         decoration: const BoxDecoration(
@@ -686,21 +681,18 @@ class _WorkoutPageState extends State<WorkoutPage> {
       return;
     }
     final messenger = ScaffoldMessenger.of(context);
-    final added = await showDialog<List<Exercise>>(
-      context: context,
-      barrierColor: Colors.black.withValues(alpha: 0.7),
-      builder: (_) => _ScanEquipmentDialog(
-        workoutDay: widget.workoutDay?.day ?? '',
-        workoutFocus: widget.workoutDay?.focus ?? '',
-        exercises: _exercises
-            .map((e) => {
-                  'name': e.name,
-                  'sets': e.sets,
-                  'reps': e.reps,
-                  if (e.notes != null) 'notes': e.notes,
-                })
-            .toList(),
-      ),
+    final added = await showScanEquipmentDialog(
+      context,
+      workoutDay: widget.workoutDay?.day ?? '',
+      workoutFocus: widget.workoutDay?.focus ?? '',
+      exercises: _exercises
+          .map((e) => {
+                'name': e.name,
+                'sets': e.sets,
+                'reps': e.reps,
+                if (e.notes != null) 'notes': e.notes,
+              })
+          .toList(),
     );
     if (added != null && added.isNotEmpty && mounted) {
       setState(() {
@@ -1395,50 +1387,6 @@ class _EmptyState extends StatelessWidget {
       );
 }
 
-// ─── AI Coach FAB ─────────────────────────────────────────────────────────────
-
-class _AiCoachFab extends StatelessWidget {
-  final bool isActive;
-  final VoidCallback onTap;
-  const _AiCoachFab({required this.isActive, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) => GestureDetector(
-        onTap: onTap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 250),
-          curve: Curves.easeOut,
-          width: 56,
-          height: 56,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: isActive ? _kLime : _kCard,
-            border: Border.all(
-              color: isActive
-                  ? _kLime
-                  : Colors.white.withValues(alpha: 0.12),
-              width: 1.5,
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: (isActive ? _kLime : Colors.black)
-                    .withValues(alpha: 0.3),
-                blurRadius: 20,
-                offset: const Offset(0, 6),
-              ),
-            ],
-          ),
-          child: Icon(
-            isActive
-                ? Icons.close_rounded
-                : Icons.smart_toy_rounded,
-            color: isActive ? Colors.black : Colors.white,
-            size: 22,
-          ),
-        ),
-      );
-}
-
 // ─── Duration dialog ─────────────────────────────────────────────────────────
 
 class _DurationDialog extends StatelessWidget {
@@ -1810,15 +1758,46 @@ class _OptionBubble extends StatelessWidget {
 
 enum _ScanState { idle, scanning, result, error }
 
+/// Opens the equipment scanner. Completes with the exercises chosen to add.
+///
+/// A tap outside the box does not close it: the answer takes around ten
+/// seconds, and a stray tap used to throw it away without a word. Every state
+/// has its own way out instead.
+Future<List<Exercise>?> showScanEquipmentDialog(
+  BuildContext context, {
+  required String workoutDay,
+  required String workoutFocus,
+  required List<Map<String, dynamic>> exercises,
+  EquipmentScanService? service,
+  ImagePicker? picker,
+}) =>
+    showDialog<List<Exercise>>(
+      context: context,
+      barrierDismissible: false,
+      barrierColor: Colors.black.withValues(alpha: 0.7),
+      builder: (_) => _ScanEquipmentDialog(
+        workoutDay: workoutDay,
+        workoutFocus: workoutFocus,
+        exercises: exercises,
+        service: service,
+        picker: picker,
+      ),
+    );
+
 class _ScanEquipmentDialog extends StatefulWidget {
   final String workoutDay;
   final String workoutFocus;
   final List<Map<String, dynamic>> exercises;
 
+  final EquipmentScanService? service;
+  final ImagePicker? picker;
+
   const _ScanEquipmentDialog({
     required this.workoutDay,
     required this.workoutFocus,
     required this.exercises,
+    this.service,
+    this.picker,
   });
 
   @override
@@ -1826,22 +1805,47 @@ class _ScanEquipmentDialog extends StatefulWidget {
 }
 
 class _ScanEquipmentDialogState extends State<_ScanEquipmentDialog> {
-  final _service = EquipmentScanService();
-  final _picker = ImagePicker();
+  late final _service = widget.service ?? EquipmentScanService();
+  late final _picker = widget.picker ?? ImagePicker();
 
   _ScanState _state = _ScanState.idle;
+  bool _cancelled = false;
   File? _capturedImage;
   EquipmentScanResult? _result;
+  EquipmentScanLog _log = EquipmentScanLog();
   String _errorMsg = '';
   final Set<int> _selectedSuggestions = {};
 
   Future<void> _openCamera() async {
-    final picked = await _picker.pickImage(
-      source: ImageSource.camera,
-      imageQuality: 80,
-      maxWidth: 1280,
-    );
-    if (picked == null || !mounted) return;
+    final log = _log = EquipmentScanLog();
+    log.line('opening the camera');
+    final XFile? shot;
+    try {
+      shot = await _picker.pickImage(
+        source: ImageSource.camera,
+        imageQuality: 80,
+        maxWidth: 1280,
+      );
+    } catch (e, stack) {
+      // A denied camera or a plugin failure used to end here silently, with
+      // no request made and nothing on screen.
+      log.failed(e, stack: stack, camera: true);
+      if (!mounted) return;
+      setState(() {
+        _errorMsg = scanFailureMessage(e);
+        _state = _ScanState.error;
+      });
+      return;
+    }
+    final picked = shot;
+    if (picked == null) {
+      log.cancelled();
+      return;
+    }
+    if (!mounted) {
+      log.line('dialog closed before the photo came back');
+      return;
+    }
 
     setState(() {
       _capturedImage = File(picked.path);
@@ -1849,24 +1853,45 @@ class _ScanEquipmentDialogState extends State<_ScanEquipmentDialog> {
     });
 
     try {
+      log.started(_capturedImage!.lengthSync());
       final result = await _service.scanEquipment(
+        log: log,
         image: _capturedImage!,
         workoutDay: widget.workoutDay,
         workoutFocus: widget.workoutFocus,
         exercises: widget.exercises,
       );
-      if (!mounted) return;
+      log.succeeded(result);
+      if (!mounted) {
+        log.line('dialog was closed while waiting, result not shown');
+        return;
+      }
       setState(() {
         _result = result;
         _state = _ScanState.result;
       });
-    } catch (e) {
+    } catch (e, stack) {
+      log.failed(e, stack: stack);
       if (!mounted) return;
       setState(() {
-        _errorMsg = e.toString().replaceFirst('DioException', '').trim();
+        _errorMsg = scanFailureMessage(e);
         _state = _ScanState.error;
       });
     }
+  }
+
+  void _cancelScan() {
+    _cancelled = true;
+    _log.line('cancelled by the user while waiting');
+    Navigator.of(context).pop();
+  }
+
+  @override
+  void dispose() {
+    if (_state == _ScanState.scanning && !_cancelled) {
+      _log.line('dialog removed while waiting, and not by Cancel');
+    }
+    super.dispose();
   }
 
   void _reset() => setState(() {
@@ -1888,11 +1913,18 @@ class _ScanEquipmentDialogState extends State<_ScanEquipmentDialog> {
               notes: ex.why,
             ))
         .toList();
+    _log.added(picked.length);
     Navigator.of(context).pop(picked);
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => PopScope(
+        // While waiting, Cancel is the way out, not the back button.
+        canPop: _state != _ScanState.scanning,
+        child: _dialog(context),
+      );
+
+  Widget _dialog(BuildContext context) {
     return Dialog(
       backgroundColor: Colors.transparent,
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 40),
@@ -1965,8 +1997,8 @@ class _ScanEquipmentDialogState extends State<_ScanEquipmentDialog> {
   // ── Scanning ──────────────────────────────────────────────────────────────
 
   Widget _buildScanning() {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 40),
+    return SingleChildScrollView(
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -1990,6 +2022,13 @@ class _ScanEquipmentDialogState extends State<_ScanEquipmentDialog> {
             'Checking your ${widget.workoutFocus.isNotEmpty ? widget.workoutFocus : 'session'} plan',
             style: GoogleFonts.inter(fontSize: 12, color: _kDimWhite),
           ),
+          const SizedBox(height: 4),
+          Text(
+            'This usually takes about 10 seconds.',
+            style: GoogleFonts.inter(fontSize: 11, color: _kDimWhite),
+          ),
+          const SizedBox(height: 20),
+          _CancelText(onTap: _cancelScan),
         ],
       ),
     );
@@ -2227,12 +2266,15 @@ class _ScanEquipmentDialogState extends State<_ScanEquipmentDialog> {
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Text(
-                      'Add ${_selectedSuggestions.length} Exercise${_selectedSuggestions.length > 1 ? 's' : ''} to Workout',
-                      style: GoogleFonts.poppins(
-                        fontSize: 14,
-                        fontWeight: FontWeight.w700,
-                        color: Colors.black,
+                    Flexible(
+                      child: Text(
+                        'Add ${_selectedSuggestions.length} Exercise${_selectedSuggestions.length > 1 ? 's' : ''} to Workout',
+                        textAlign: TextAlign.center,
+                        style: GoogleFonts.poppins(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                          color: Colors.black,
+                        ),
                       ),
                     ),
                     const SizedBox(width: 8),
@@ -2318,9 +2360,11 @@ class _SectionLabel extends StatelessWidget {
       children: [
         Icon(icon, color: color, size: 16),
         const SizedBox(width: 6),
-        Text(
-          label,
-          style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w700, color: color, letterSpacing: 0.3),
+        Flexible(
+          child: Text(
+            label,
+            style: GoogleFonts.inter(fontSize: 12, fontWeight: FontWeight.w700, color: color, letterSpacing: 0.3),
+          ),
         ),
       ],
     );

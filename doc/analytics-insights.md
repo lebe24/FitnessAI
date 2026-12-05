@@ -31,6 +31,13 @@ Every event also carries `access_tier` (`free` / `trial` / `paid` / `complimenta
 | Home cards | `home_card_tapped` | `card`, `locked` |
 | Scans | `scan_photo_selected` | `kind`: meal \| body \| physique, `source` |
 | | `meal_scanned`, `body_scanned` | `success` |
+| | `body_report_saved` | `success` (kept in Progress Photos) |
+| | `body_report_opened` | none (a saved report read again) |
+| Equipment scan | `equipment_scan_started` | `image_kb` |
+| | `equipment_scan_cancelled` | — |
+| | `equipment_scan_succeeded` | `duration_ms`, `confidence`, `category`, `identified`, `aligned`, `matched`, `suggested` |
+| | `equipment_scan_failed` | `stage` (camera \| request \| reply), `reason`, `status_code`, `duration_ms` |
+| | `equipment_scan_exercises_added` | `count` |
 | Coach | `chat_message_sent` | `length`, `has_image` |
 | | `motivation_generated` | `tone`, `success` |
 | Training | `workout_saved` | `exercise_count`, `duration_mins` |
@@ -76,7 +83,9 @@ Every event also carries `access_tier` (`free` / `trial` / `paid` / `complimenta
 | | `plan_update_coach_reviewed` | `reviewed`, `approved`, `softened`, `held` |
 | | `plan_update_applied` | `changes`, `skipped`, `automatic` |
 | | `plan_update_dismissed`, `plan_update_undone` | none |
-| Exercise coach | `exercise_coach_asked` | `mode` (why \| suggest \| workout), context fields |
+| | `session_note_saved` | none (the note itself is never sent) |
+| | `plan_note_adapted` | `outcome` (ready, no_change, unavailable, locked), `changes` |
+| Exercise coach | `exercise_coach_asked` | `mode` (why \| suggest \| workout \| chat), context fields |
 | | `exercise_coach_received` | `mode`, `from_model`, `verdict` (room \| enough \| stop), `suggestions` |
 | | `exercise_coach_failed` | `mode`, `reason` (premiumRequired \| rateLimited \| offline \| server) |
 | | `exercise_coach_used` | `option` (recommended \| alternative) |

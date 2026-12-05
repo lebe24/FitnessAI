@@ -178,10 +178,11 @@ class ProgressionEngine {
     final changes = <PlannedChange>[];
     final days = plan.weeklySplit.days;
     for (var d = 0; d < days.length && d < before.days.length; d++) {
-      for (var e = 0; e < days[d].exercises.length && e < before.days[d].exercises.length; e++) {
+      for (var e = 0; e < days[d].exercises.length; e++) {
         final now = days[d].exercises[e];
-        final was = before.days[d].exercises[e];
-        if (now.name != was.name) continue;
+        // By name: an exercise added or removed since moves the others along.
+        final was = before.days[d].exercises.where((x) => x.name == now.name).firstOrNull;
+        if (was == null) continue;
         if (now.sets == was.sets && now.targetKg == was.targetKg) continue;
 
         final kgDelta = (was.targetKg ?? 0) - (now.targetKg ?? 0);
@@ -224,16 +225,29 @@ class ProgressionEngine {
     ProgressionProposal proposal, {
     Set<int> skipped = const {},
   }) {
-    final days = [for (final d in plan.weeklySplit.days) [...d.exercises]];
+    final days = [
+      for (final d in plan.weeklySplit.days) <Exercise?>[...d.exercises]
+    ];
+    final added = [for (final _ in days) <Exercise>[]];
 
     for (var i = 0; i < proposal.changes.length; i++) {
       final c = proposal.changes[i];
-      if (skipped.contains(i) || c.isHold || c.updated == null) continue;
+      if (skipped.contains(i) || c.isHold) continue;
       if (c.dayIndex < 0 || c.dayIndex >= days.length) continue;
+      final updated = c.updated;
+      if (c.kind == ChangeKind.add) {
+        if (updated != null) added[c.dayIndex].add(updated);
+        continue;
+      }
       final row = days[c.dayIndex];
       if (c.exerciseIndex < 0 || c.exerciseIndex >= row.length) continue;
-      if (row[c.exerciseIndex].name != c.exercise) continue;
-      row[c.exerciseIndex] = c.updated!;
+      if (row[c.exerciseIndex]?.name != c.exercise) continue;
+      if (c.kind == ChangeKind.remove) {
+        // Emptied, not taken out, so later changes still find their places.
+        row[c.exerciseIndex] = null;
+      } else if (updated != null) {
+        row[c.exerciseIndex] = updated;
+      }
     }
 
     return WorkoutPlanData(
@@ -248,7 +262,7 @@ class ProgressionEngine {
           WorkoutDay(
             day: plan.weeklySplit.days[d].day,
             focus: plan.weeklySplit.days[d].focus,
-            exercises: days[d],
+            exercises: [...days[d].nonNulls, ...added[d]],
             tip: plan.weeklySplit.days[d].tip,
           ),
       ]),

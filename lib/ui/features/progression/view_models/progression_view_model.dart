@@ -1,17 +1,31 @@
 import 'package:fitness/data/models/workout_log/workout_log_model.dart';
 import 'package:fitness/data/services/analytics/plan_analytics.dart';
 import 'package:fitness/data/services/progression/coach_review_service.dart';
+import 'package:fitness/data/services/progression/plan_adapt_service.dart';
+import 'package:fitness/data/services/progression/session_note_store.dart';
 import 'package:fitness/data/services/progression/progression_store.dart';
 import 'package:fitness/data/services/workout_log/exercise_history_service.dart';
 import 'package:fitness/domain/body/body_models.dart';
 import 'package:fitness/domain/models/stored_fitness_plan.dart';
 import 'package:fitness/domain/models/workout_plan.dart';
+import 'package:fitness/domain/progression/note_update.dart';
+import 'package:fitness/domain/progression/session_note.dart';
 import 'package:fitness/domain/progression/progression_engine.dart';
 import 'package:fitness/domain/progression/progression_proposal.dart';
 import 'package:fitness/domain/use_cases/storage/update_fitness_plan_usecase.dart';
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+
+/// How asking the coach about a session note ended.
+enum NoteOutcome { ready, noChange, unavailable, locked }
+
+class NoteReply {
+  final NoteOutcome outcome;
+  final String? summary;
+  final String? safety;
+  const NoteReply(this.outcome, {this.summary, this.safety});
+}
 
 /// Keeps the active plan's smart-update state: what the card says, the
 /// proposal waiting for review, the log of what was applied, and the settings.
@@ -28,6 +42,8 @@ class ProgressionViewModel extends ChangeNotifier {
   final bool Function() _coachAllowed;
   final Future<FitnessGoal?> Function() _activeGoal;
   final Duration _coachTimeout;
+  final PlanAdapter? _adapter;
+  final SessionNoteStore? _notes;
 
   /// The proposal last reported to analytics, so opening the app again with
   /// the same update waiting does not count it twice.
@@ -42,6 +58,8 @@ class ProgressionViewModel extends ChangeNotifier {
     bool Function()? coachAllowed,
     Future<FitnessGoal?> Function()? activeGoal,
     Duration coachTimeout = const Duration(seconds: 25),
+    PlanAdapter? adapter,
+    SessionNoteStore? notes,
   })  : _history = history,
         _store = store,
         _updatePlan = updatePlan,
@@ -49,7 +67,9 @@ class ProgressionViewModel extends ChangeNotifier {
         _coach = coach,
         _coachAllowed = coachAllowed ?? (() => false),
         _activeGoal = activeGoal ?? (() async => null),
-        _coachTimeout = coachTimeout;
+        _coachTimeout = coachTimeout,
+        _adapter = adapter,
+        _notes = notes;
 
   /// Bumped whenever the waiting proposal changes, so a slow coach answer for
   /// an older proposal is dropped instead of overwriting a newer one.
@@ -122,6 +142,21 @@ class ProgressionViewModel extends ChangeNotifier {
 
     _updates = await _store.updates(plan.id);
 
+    // An update the user asked for from a note waits for them, ahead of the
+    // weekly one, and is never applied on its own.
+    final pending = await _store.pendingNote(plan.id);
+    if (pending != null) {
+      if (pending.split == PendingNoteUpdate.fingerprint(plan.workoutPlan.plan.weeklySplit)) {
+        _proposal = pending.proposal;
+        _proposalSeq++;
+        _visible = true;
+        _status = ProgressionStatus.ready;
+        _notify();
+        return;
+      }
+      await _store.savePendingNote(plan.id, null);
+    }
+
     if (!_settings.enabled) {
       _visible = true;
       _status = ProgressionStatus.off;
@@ -149,7 +184,7 @@ class ProgressionViewModel extends ChangeNotifier {
     }
 
     final checked = await _store.lastChecked(plan.id);
-    final last = _latest(checked, lastUpdated);
+    final last = _latest(checked, _lastFromLog?.date);
     final due = last == null || now.difference(last).inDays >= _settings.intervalDays;
     if (!due) {
       _status = ProgressionStatus.upToDate;
@@ -199,11 +234,76 @@ class ProgressionViewModel extends ChangeNotifier {
     }
   }
 
+  /// The latest update the rules made: note updates do not count for the
+  /// weekly check or the end of an easy week.
+  AppliedUpdate? get _lastFromLog => _updates.where((u) => !u.fromNote).firstOrNull;
+
+  /// Asks the coach what [note] should change in [plan]. Changes then wait for
+  /// review like any other update.
+  Future<NoteReply> adaptFromNote({
+    required StoredFitnessPlanEntity plan,
+    required SessionNote note,
+  }) async {
+    final adapter = _adapter;
+    if (adapter == null) return const NoteReply(NoteOutcome.unavailable);
+
+    PlanAdaptation answer;
+    try {
+      final goal = await _activeGoal().catchError((_) => null);
+      final earlier = [
+        for (final n in await _notes?.recent(limit: 6) ?? const <SessionNote>[])
+          if (n.key != note.key) n
+      ];
+      answer = await adapter.adapt(
+        plan: plan.workoutPlan.plan,
+        note: note,
+        earlier: earlier.take(5).toList(),
+        goalType: goal?.type,
+      );
+    } catch (e) {
+      debugPrint('ProgressionViewModel: note not sent — $e');
+      answer = const PlanAdaptation(reached: false);
+    }
+    if (_disposed) return const NoteReply(NoteOutcome.unavailable);
+    if (!answer.reached) {
+      PlanAnalytics.noteAdapted(outcome: answer.allowed ? 'unavailable' : 'locked', changes: 0);
+      return NoteReply(answer.allowed ? NoteOutcome.unavailable : NoteOutcome.locked,
+          safety: answer.safety);
+    }
+
+    _updates = await _store.updates(plan.id);
+    final proposal = proposalFromEdits(
+      plan: plan.workoutPlan.plan,
+      adaptation: answer,
+      fromVersion: currentVersion,
+    );
+    PlanAnalytics.noteAdapted(
+        outcome: proposal == null ? 'no_change' : 'ready', changes: proposal?.changes.length ?? 0);
+    if (proposal == null) {
+      return NoteReply(NoteOutcome.noChange, summary: answer.summary, safety: answer.safety);
+    }
+
+    _plan = plan;
+    await _store.savePendingNote(
+      plan.id,
+      PendingNoteUpdate(
+        proposal: proposal,
+        split: PendingNoteUpdate.fingerprint(plan.workoutPlan.plan.weeklySplit),
+      ),
+    );
+    _proposal = proposal;
+    _proposalSeq++;
+    _visible = true;
+    _status = ProgressionStatus.ready;
+    _notify();
+    return NoteReply(NoteOutcome.ready, summary: answer.summary, safety: answer.safety);
+  }
+
   /// Whether the coach should look at [p]: Pro, and the update changes loads,
   /// reps or sets. Easy weeks and the return from one are not the coach's.
   bool _coachable(ProgressionProposal p) {
     if (_coach == null || !_coachAllowed() || p.isDeload) return false;
-    if (_updates.isNotEmpty && _updates.first.isDeload) return false;
+    if (_lastFromLog?.isDeload ?? false) return false;
     return p.changes.any((c) => !c.isHold);
   }
 
@@ -214,8 +314,13 @@ class ProgressionViewModel extends ChangeNotifier {
     CoachResult result;
     try {
       final goal = await _activeGoal();
+      final notes = await _recentNoteLines();
       result = await _coach!
-          .review(proposal, settings: _settings, goalType: goal?.type, focus: goal?.focusMuscles ?? const [])
+          .review(proposal,
+              settings: _settings,
+              goalType: goal?.type,
+              focus: goal?.focusMuscles ?? const [],
+              notes: notes)
           .timeout(_coachTimeout);
     } catch (_) {
       result = const CoachResult(decisions: {}, reviewed: false);
@@ -242,6 +347,20 @@ class ProgressionViewModel extends ChangeNotifier {
     _notify();
   }
 
+  /// The last fortnight's session notes, one line each.
+  Future<List<String>> _recentNoteLines() async {
+    try {
+      final from = _now().subtract(const Duration(days: 14));
+      return [
+        for (final n in await _notes?.recent() ?? const <SessionNote>[])
+          if (n.date.isAfter(from)) n.summary
+      ];
+    } catch (e) {
+      debugPrint('ProgressionViewModel: notes unreadable — $e');
+      return const [];
+    }
+  }
+
   Future<ProgressionProposal?> _buildProposal(
     StoredFitnessPlanEntity plan,
     List<WorkoutSessionModel> sessions,
@@ -250,7 +369,7 @@ class ProgressionViewModel extends ChangeNotifier {
     final data = plan.workoutPlan.plan;
 
     // After an easy week the next update is the return to full load.
-    final lastUpdate = _updates.isEmpty ? null : _updates.first;
+    final lastUpdate = _lastFromLog;
     if (lastUpdate != null && lastUpdate.isDeload && lastUpdate.previous != null) {
       final back = ProgressionEngine.resume(
         plan: data,
@@ -319,11 +438,16 @@ class ProgressionViewModel extends ChangeNotifier {
         highlights: ProgressionEngine.highlights(proposal, skipped: skipped),
         wasAutomatic: automatic,
         isDeload: proposal.isDeload,
+        fromNote: proposal.fromNote,
         previous: before.weeklySplit,
       );
       _updates = [record, ..._updates];
       await _store.saveUpdates(plan.id, _updates);
-      await _store.markChecked(plan.id, now);
+      if (proposal.fromNote) {
+        await _store.savePendingNote(plan.id, null);
+      } else {
+        await _store.markChecked(plan.id, now);
+      }
 
       _plan = updated;
       _proposal = null;
@@ -345,12 +469,19 @@ class ProgressionViewModel extends ChangeNotifier {
   Future<void> dismiss() async {
     final plan = _plan;
     if (plan == null) return;
-    await _store.markChecked(plan.id, _now());
+    final fromNote = _proposal?.fromNote ?? false;
+    if (fromNote) {
+      await _store.savePendingNote(plan.id, null);
+    } else {
+      await _store.markChecked(plan.id, _now());
+    }
     _proposal = null;
     _proposalSeq++;
     _status = ProgressionStatus.upToDate;
     PlanAnalytics.updateDismissed();
     _notify();
+    // Declining a note's changes leaves any weekly update to be worked out.
+    if (fromNote) await refresh(plan: plan);
   }
 
   /// Puts the plan back the way it was before the latest update.
