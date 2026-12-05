@@ -39,7 +39,18 @@ class AccessPolicy extends ChangeNotifier {
   final SubscriptionService _subs;
   final ComplimentaryAccess _comp;
 
-  AccessPolicy(this._subs, this._comp) {
+  /// Opens everything without a purchase. Only debug builds set this (see
+  /// [debugFreePro]); it changes nothing on the server, which still decides for
+  /// itself who may call the AI features.
+  final bool devUnlocked;
+
+  /// Debug builds are Pro unless run with `--dart-define=FREE_PRO=false`, which
+  /// is how to see the locked screens and the paywall. Always false in profile,
+  /// TestFlight and App Store builds.
+  static const bool debugFreePro =
+      kDebugMode && bool.fromEnvironment('FREE_PRO', defaultValue: true);
+
+  AccessPolicy(this._subs, this._comp, {this.devUnlocked = false}) {
     // Re-emit so widgets can watch access without also knowing about billing.
     _subs.addListener(notifyListeners);
     _comp.addListener(notifyListeners);
@@ -58,7 +69,7 @@ class AccessPolicy extends ChangeNotifier {
     if (_subs.isPro) {
       return _subs.isInTrial ? AccessTier.trial : AccessTier.paid;
     }
-    if (_comp.isGranted) return AccessTier.complimentary;
+    if (_comp.isGranted || devUnlocked) return AccessTier.complimentary;
     return AccessTier.free;
   }
 
@@ -94,7 +105,7 @@ class AccessPolicy extends ChangeNotifier {
       case PremiumFeature.energyChat:
         // OR, never AND: a granted account needs no purchase, and a paying
         // user must not lose access because the backend is unreachable.
-        return _subs.isPro || _comp.isGranted;
+        return devUnlocked || _subs.isPro || _comp.isGranted;
     }
   }
 
@@ -137,7 +148,7 @@ class AccessPolicy extends ChangeNotifier {
         // saying "renews" then would be wrong.
         return _subs.willRenew ? 'Pro · active' : 'Pro · ends soon';
       case AccessTier.complimentary:
-        return 'Pro · complimentary';
+        return _comp.isGranted ? 'Pro · complimentary' : 'Pro · debug build';
     }
   }
 }

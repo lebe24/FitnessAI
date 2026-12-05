@@ -78,6 +78,28 @@ void main() {
     });
   });
 
+  group('debug builds', () {
+    AccessPolicy unlocked({bool comp = false}) =>
+        AccessPolicy(_FakeSubs(), _FakeComp(granted: comp), devUnlocked: true);
+
+    test('open every feature without a purchase', () {
+      final p = unlocked();
+      for (final f in PremiumFeature.values) {
+        expect(p.canUse(f), isTrue, reason: f.name);
+      }
+      expect(p.tier, AccessTier.complimentary);
+      expect(p.statusLabel, 'Pro · debug build');
+    });
+
+    test('a real grant is still named as one', () {
+      expect(unlocked(comp: true).statusLabel, 'Pro · complimentary');
+    });
+
+    test('nothing is unlocked unless asked for', () {
+      expect(AccessPolicy(_FakeSubs(), _FakeComp()).devUnlocked, isFalse);
+    });
+  });
+
   group('canUse', () {
     test('every premium feature is locked without an entitlement', () {
       final p = _policy(_FakeSubs());

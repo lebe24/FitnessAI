@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:fitness/data/models/workout_log/workout_log_model.dart';
 import 'package:fitness/data/services/analytics/analytics.dart';
 import 'package:fitness/data/services/analytics/analytics_service.dart';
@@ -33,6 +35,15 @@ class _MemoryStore implements ProgressionStore {
   Future<List<AppliedUpdate>> updates(String planId) async => log[planId] ?? [];
   @override
   Future<void> saveUpdates(String planId, List<AppliedUpdate> u) async => log[planId] = u;
+
+  final waiting = <String, String>{};
+  @override
+  Future<PendingNoteUpdate?> pendingNote(String planId) async => waiting[planId] == null
+      ? null
+      : PendingNoteUpdate.fromJson(jsonDecode(waiting[planId]!) as Map<String, dynamic>);
+  @override
+  Future<void> savePendingNote(String planId, PendingNoteUpdate? p) async =>
+      p == null ? waiting.remove(planId) : waiting[planId] = jsonEncode(p.toJson());
 }
 
 WorkoutPlanData _data(Exercise bench) => WorkoutPlanData(
@@ -84,7 +95,10 @@ class _FakeCoach implements CoachReviewer {
 
   @override
   Future<CoachResult> review(ProgressionProposal proposal,
-      {required ProgressionSettings settings, GoalType? goalType, List<MuscleGroup> focus = const []}) async {
+      {required ProgressionSettings settings,
+      GoalType? goalType,
+      List<MuscleGroup> focus = const [],
+      List<String> notes = const []}) async {
     calls++;
     seen = proposal;
     seenGoal = goalType;

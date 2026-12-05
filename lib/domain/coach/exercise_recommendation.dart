@@ -164,7 +164,8 @@ class ExerciseRecommendation {
       ChangeKind.reps => CoachAction.addReps,
       ChangeKind.sets => CoachAction.addSet,
       ChangeKind.deload => CoachAction.easeOff,
-      ChangeKind.hold => CoachAction.hold,
+      // The rules never propose these: they come from session notes.
+      ChangeKind.hold || ChangeKind.swap || ChangeKind.add || ChangeKind.remove => CoachAction.hold,
     };
     final updated = decision.updated;
     final weight = decision.kind == ChangeKind.hold

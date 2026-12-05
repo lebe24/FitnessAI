@@ -28,6 +28,9 @@ Color colorForKind(ChangeKind kind) => switch (kind) {
       ChangeKind.sets => kProgBlue,
       ChangeKind.deload => kProgAmber,
       ChangeKind.hold => kProgMuted,
+      ChangeKind.swap => kProgBlue,
+      ChangeKind.add => kProgGreen,
+      ChangeKind.remove => kProgAmber,
     };
 
 IconData iconForKind(ChangeKind kind) => switch (kind) {
@@ -36,6 +39,9 @@ IconData iconForKind(ChangeKind kind) => switch (kind) {
       ChangeKind.sets => Icons.layers_rounded,
       ChangeKind.deload => Icons.battery_charging_full_rounded,
       ChangeKind.hold => Icons.pause_rounded,
+      ChangeKind.swap => Icons.swap_horiz_rounded,
+      ChangeKind.add => Icons.add_rounded,
+      ChangeKind.remove => Icons.remove_rounded,
     };
 
 String labelForKind(ChangeKind kind) => switch (kind) {
@@ -44,6 +50,9 @@ String labelForKind(ChangeKind kind) => switch (kind) {
       ChangeKind.sets => 'More volume',
       ChangeKind.deload => 'Recovery',
       ChangeKind.hold => 'Hold',
+      ChangeKind.swap => 'Swap',
+      ChangeKind.add => 'New',
+      ChangeKind.remove => 'Removed',
     };
 
 /// The round back button used on every screen here.

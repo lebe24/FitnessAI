@@ -71,35 +71,7 @@ class _ProgressionEntrySectionState extends State<ProgressionEntrySection> {
   void _open(BuildContext context, FitnessViewModel fitness) {
     switch (_vm.status) {
       case ProgressionStatus.ready:
-        final proposal = _vm.proposal;
-        if (proposal == null) return;
-        // The coach's review arrives after the page opens, so the page follows
-        // the view model. Once the update is applied the view model has none,
-        // and the last one shown stays up for the confirmation.
-        var shown = proposal;
-        Navigator.of(context).push(MaterialPageRoute<void>(
-          builder: (ctx) => ListenableBuilder(
-            listenable: _vm,
-            builder: (_, __) {
-              shown = _vm.proposal ?? shown;
-              return ProgressionReviewPage(
-                proposal: shown,
-                onApply: (skipped) async {
-                  final ok = await _vm.apply(skipped: skipped);
-                  if (ok) await fitness.loadFitnessPlans();
-                  return ok;
-                },
-                onUndo: () async {
-                  final ok = await _vm.undo();
-                  if (ok) await _reload(fitness);
-                  return ok;
-                },
-                onDismiss: _vm.dismiss,
-                onSettings: () => _openSettings(ctx, fitness),
-              );
-            },
-          ),
-        ));
+        openPlanUpdate(context, _vm, fitness);
       case ProgressionStatus.building:
         showModalBottomSheet<void>(
           context: context,
@@ -142,6 +114,7 @@ class _ProgressionEntrySectionState extends State<ProgressionEntrySection> {
         return ProgressionEntryCard(
           status: _vm.status,
           readyCount: _vm.readyCount,
+          fromNote: _vm.proposal?.fromNote ?? false,
           sessionsLeft: _vm.sessionsLeft,
           sessionsNeeded: _vm.sessionsNeeded,
           lastUpdated: updated == null ? 'never' : '${_months[updated.month - 1]} ${updated.day}',
@@ -150,6 +123,56 @@ class _ProgressionEntrySectionState extends State<ProgressionEntrySection> {
       },
     );
   }
+}
+
+/// Puts the plan on screen again, then works out where its updates stand.
+Future<void> _reloadPlan(ProgressionViewModel vm, FitnessViewModel fitness) async {
+  await fitness.loadFitnessPlans();
+  await vm.refresh(plan: fitness.activePlan);
+}
+
+/// The review screen for the waiting update, wired to the real plan.
+void openPlanUpdate(BuildContext context, ProgressionViewModel vm, FitnessViewModel fitness) {
+  final proposal = vm.proposal;
+  if (proposal == null) return;
+  // The coach's review arrives after the page opens, so the page follows the
+  // view model. Once the update is applied the view model has none, and the
+  // last one shown stays up for the confirmation.
+  var shown = proposal;
+  var applied = false;
+  Navigator.of(context).push(MaterialPageRoute<void>(
+    builder: (ctx) => ListenableBuilder(
+      listenable: vm,
+      builder: (_, __) {
+        if (!applied) shown = vm.proposal ?? shown;
+        return ProgressionReviewPage(
+          proposal: shown,
+          onApply: (skipped) async {
+            final ok = await vm.apply(skipped: skipped);
+            if (ok) {
+              applied = true;
+              await fitness.loadFitnessPlans();
+            }
+            return ok;
+          },
+          onUndo: () async {
+            final ok = await vm.undo();
+            if (ok) await _reloadPlan(vm, fitness);
+            return ok;
+          },
+          onDismiss: vm.dismiss,
+          onSettings: () => showProgressionSettings(
+            ctx,
+            initial: vm.settings,
+            onSave: (s) async {
+              await vm.saveSettings(s);
+              await _reloadPlan(vm, fitness);
+            },
+          ),
+        );
+      },
+    ),
+  ));
 }
 
 class _HowItWorksSheet extends StatelessWidget {

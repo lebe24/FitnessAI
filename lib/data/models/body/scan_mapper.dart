@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:fitness/data/services/fitness/body_composition_service.dart';
 import 'package:fitness/domain/body/body_models.dart';
 import 'package:fitness/domain/body/scan_summary.dart';
@@ -36,7 +38,9 @@ class ScanMapper {
   /// The latest scan saved on the device, from a `BodyScanStorage` entry.
   static ScanSummary? fromStored(Map entry) {
     try {
-      final data = Map<String, dynamic>.from(entry['data'] as Map);
+      // After a restart Hive hands nested maps back as Map<dynamic, dynamic>,
+      // which the report's casts reject. Through JSON they are typed again.
+      final data = jsonDecode(jsonEncode(entry['data'])) as Map<String, dynamic>;
       final at = DateTime.tryParse(entry['timestamp'] as String? ?? '') ?? DateTime.now();
       return summary(BodyCompositionResult.fromJson(data), at);
     } catch (_) {

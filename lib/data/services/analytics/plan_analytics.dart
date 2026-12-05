@@ -64,4 +64,11 @@ abstract final class PlanAnalytics {
   static void updateDismissed() => Analytics.track(AnalyticsEvents.planUpdateDismissed);
 
   static void updateUndone() => Analytics.track(AnalyticsEvents.planUpdateUndone);
+
+  /// Nothing from the note itself: how a session felt stays out of analytics.
+  static void noteSaved() => Analytics.track(AnalyticsEvents.sessionNoteSaved);
+
+  /// [outcome] is `ready`, `no_change`, `unavailable` or `locked`.
+  static void noteAdapted({required String outcome, required int changes}) =>
+      Analytics.track(AnalyticsEvents.planNoteAdapted, {'outcome': outcome, 'changes': changes});
 }

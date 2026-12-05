@@ -1,5 +1,8 @@
 import 'dart:io';
+import 'package:fitness/domain/energy/bot_settings.dart';
 import 'package:fitness/domain/models/chat_message.dart';
+import 'package:fitness/ui/features/energy/view_models/energy_chat_controller.dart' show BotMood;
+import 'package:fitness/ui/features/energy/views/bot_mascot.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_animate/flutter_animate.dart';
@@ -134,17 +137,22 @@ class ChatMessageBubble extends StatelessWidget {
   /// Called when the user confirms an interactive selection.
   final void Function(String)? onInteraction;
 
+  /// The user's chosen bot. Its mascot and name replace the generic coach
+  /// avatar and label; null keeps the original look.
+  final BotSettings? bot;
+
   const ChatMessageBubble({
     super.key,
     required this.message,
     this.onInteraction,
+    this.bot,
   });
 
   @override
   Widget build(BuildContext context) {
     return message.isFromUser
         ? _UserBubble(message: message)
-        : _AiBubble(message: message, onInteraction: onInteraction);
+        : _AiBubble(message: message, onInteraction: onInteraction, bot: bot);
   }
 }
 
@@ -302,7 +310,8 @@ class _ImageViewerPage extends StatelessWidget {
 class _AiBubble extends StatefulWidget {
   final ChatMessageEntity message;
   final void Function(String)? onInteraction;
-  const _AiBubble({required this.message, this.onInteraction});
+  final BotSettings? bot;
+  const _AiBubble({required this.message, this.onInteraction, this.bot});
 
   @override
   State<_AiBubble> createState() => _AiBubbleState();
@@ -358,16 +367,26 @@ class _AiBubbleState extends State<_AiBubble>
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Container(
-            width: 30,
-            height: 30,
-            margin: const EdgeInsets.only(top: 2, right: 10),
-            decoration: BoxDecoration(
-              color: p.lime.withValues(alpha: 0.10),
-              shape: BoxShape.circle,
-              border: Border.all(
-                  color: p.lime.withValues(alpha: 0.30), width: 1.5),
-            ),
-            child: Icon(Icons.smart_toy_rounded, size: 16, color: p.lime),
+            width: 34,
+            height: 34,
+            margin: const EdgeInsets.only(top: 0, right: 10),
+            decoration: widget.bot != null
+                ? null
+                : BoxDecoration(
+                    color: p.lime.withValues(alpha: 0.10),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                        color: p.lime.withValues(alpha: 0.30), width: 1.5),
+                  ),
+            child: widget.bot != null
+                ? BotMascotView(
+                    mascot: widget.bot!.mascot,
+                    size: 34,
+                    mood: isTyping ? BotMood.thinking : BotMood.idle,
+                    animate: isTyping,
+                    semanticLabel: widget.bot!.name,
+                  )
+                : Icon(Icons.smart_toy_rounded, size: 16, color: p.lime),
           ),
 
           Flexible(
@@ -378,7 +397,7 @@ class _AiBubbleState extends State<_AiBubble>
                 Padding(
                   padding: const EdgeInsets.only(bottom: 5),
                   child: Text(
-                    'BeFit Coach',
+                    widget.bot?.name ?? 'BeFit Coach',
                     style: GoogleFonts.poppins(
                       color: p.limeText,
                       fontSize: 11,

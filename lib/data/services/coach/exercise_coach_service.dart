@@ -8,9 +8,16 @@ import 'package:fitness/domain/progression/progression_engine.dart';
 import 'package:fitness/ui/core/constants/constant.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
-/// What the person tapped: why these numbers, suggest an exercise, or build a
-/// short extra workout.
-enum CoachAsk { why, suggest, workout }
+/// What the person asked for: why these numbers, suggest an exercise, build a
+/// short extra workout, or a question they typed.
+enum CoachAsk { why, suggest, workout, chat }
+
+/// Something already said in the chat.
+class CoachTurn {
+  final bool fromUser;
+  final String text;
+  const CoachTurn(this.text, {this.fromUser = false});
+}
 
 enum ExerciseCoachError { premiumRequired, rateLimited, offline, server }
 
@@ -28,6 +35,12 @@ class ExerciseCoachRequest {
   final SessionLoad load;
   final List<Suggestion> candidates;
 
+  /// [CoachAsk.chat] only: what was typed, what was said before it (oldest
+  /// first) and what the person calls their bot.
+  final String question;
+  final List<CoachTurn> conversation;
+  final String botName;
+
   const ExerciseCoachRequest({
     required this.ask,
     required this.goal,
@@ -38,6 +51,9 @@ class ExerciseCoachRequest {
     this.history = const [],
     this.today = const [],
     this.candidates = const [],
+    this.question = '',
+    this.conversation = const [],
+    this.botName = '',
   });
 }
 
@@ -64,14 +80,25 @@ class CoachAnswer {
 
   /// The app's own answer, from the same rules the request was built with.
   factory CoachAnswer.fallback(ExerciseCoachRequest r, [ExerciseCoachError? error]) => CoachAnswer(
-        note: r.recommendation.reason,
+        // A typed question has no rule-written answer, so say what went wrong.
+        note: r.ask == CoachAsk.chat ? _unanswered(error) : r.recommendation.reason,
         sessionAdvice: r.load.advice,
-        picks: r.ask == CoachAsk.workout
-            ? ExerciseSuggester.workout(r.candidates, roomSets: r.load.roomSets)
-            : r.candidates.take(3).toList(),
+        picks: switch (r.ask) {
+          CoachAsk.workout => ExerciseSuggester.workout(r.candidates, roomSets: r.load.roomSets),
+          CoachAsk.chat => const [],
+          _ => r.candidates.take(3).toList(),
+        },
         fromModel: false,
         error: error,
       );
+
+  static String _unanswered(ExerciseCoachError? error) => switch (error) {
+        ExerciseCoachError.premiumRequired =>
+          'I couldn\'t confirm your Pro access, so I can\'t answer typed questions yet.',
+        ExerciseCoachError.rateLimited => 'That\'s a lot of questions. Give me a minute and ask again.',
+        ExerciseCoachError.offline => 'You\'re offline, so I can\'t answer that right now.',
+        _ => 'I couldn\'t answer that just now. The choices below still work.',
+      };
 }
 
 abstract class ExerciseCoach {
@@ -137,7 +164,19 @@ class DioExerciseCoach implements ExerciseCoach {
   static Map<String, dynamic> toJson(ExerciseCoachRequest r) {
     final rec = r.recommendation;
     return {
-      'mode': r.ask == CoachAsk.workout ? 'workout' : 'advice',
+      'mode': switch (r.ask) {
+        CoachAsk.workout => 'workout',
+        CoachAsk.chat => 'chat',
+        _ => 'advice',
+      },
+      if (r.ask == CoachAsk.chat) ...{
+        'question': _clip(r.question, 300),
+        'bot_name': _clip(r.botName, 40),
+        'conversation': [
+          for (final t in r.conversation.skip(r.conversation.length > 8 ? r.conversation.length - 8 : 0))
+            {'role': t.fromUser ? 'user' : 'coach', 'text': _clip(t.text, 500)}
+        ],
+      },
       'goal': r.goal.name,
       'experience': r.experience == null ? null : _clip(r.experience!, 30),
       'soreness': _soreness[r.load.soreness],

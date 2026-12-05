@@ -15,6 +15,7 @@ abstract class CoachReviewer {
     required ProgressionSettings settings,
     GoalType? goalType,
     List<MuscleGroup> focus = const [],
+    List<String> notes = const [],
   });
 }
 
@@ -52,6 +53,7 @@ class DioCoachReviewer implements CoachReviewer {
     required ProgressionSettings settings,
     GoalType? goalType,
     List<MuscleGroup> focus = const [],
+    List<String> notes = const [],
   }) async {
     // Holds have nothing to review. Ids follow the proposal's own order so the
     // answer can be matched back even after holds are left out.
@@ -81,6 +83,10 @@ class DioCoachReviewer implements CoachReviewer {
         'adherence': proposal.adherence.clamp(0.0, 1.0),
         'is_deload': proposal.isDeload,
         'changes': sent,
+        if (notes.isNotEmpty)
+          'session_notes': [
+            for (final n in notes.take(5)) n.length <= 800 ? n : n.substring(0, 800)
+          ],
       });
       final data = Map<String, dynamic>.from(r.data as Map);
       if (data['reviewed'] != true) return _unreviewed;

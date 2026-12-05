@@ -1,21 +1,26 @@
 import 'dart:io';
 
+import 'package:fitness/domain/energy/bot_settings.dart';
 import 'package:fitness/domain/use_cases/auth/get_current_user.dart';
-import 'package:fitness/ui/core/constants/assets.dart';
 import 'package:fitness/ui/core/di.dart';
 import 'package:fitness/ui/features/chat/view_models/chat_view_model.dart';
 import 'package:fitness/ui/features/chat/views/chat_message_bubble.dart';
+import 'package:fitness/ui/features/energy/view_models/bot_settings_controller.dart';
+import 'package:fitness/ui/features/energy/view_models/energy_chat_controller.dart' show BotMood;
+import 'package:fitness/ui/features/energy/views/bot_mascot.dart';
+import 'package:fitness/ui/features/energy/views/energy_widgets.dart' show ThinkingLine;
 import 'package:flutter/material.dart';
 import 'package:flutter_animate/flutter_animate.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
+// Questions the coach can answer from the plan and workouts it is given.
 const _suggestions = [
   ("💪", "Show me my workout plan"),
-  ("🥗", "What should I eat to lose fat?"),
-  ("🔥", "How is my progress? z"),
-  ("📈", "How do I improve my running pace?"),
+  ("📊", "How did my last workout go?"),
+  ("📈", "Am I getting stronger?"),
+  ("🥗", "What should I eat for my goal?"),
 ];
 
 class AgentChatPage extends StatefulWidget {
@@ -32,6 +37,7 @@ class _AgentChatPageState extends State<AgentChatPage>
   bool get wantKeepAlive => true;
 
   late final ChatViewModel _vm;
+  final _botSettings = sl<BotSettingsController>();
   final _textController   = TextEditingController();
   final _scrollController = ScrollController();
   final _focusNode        = FocusNode();
@@ -184,6 +190,13 @@ class _AgentChatPageState extends State<AgentChatPage>
   Widget build(BuildContext context) {
     super.build(context);
 
+    return ListenableBuilder(
+      listenable: _botSettings,
+      builder: (context, _) => _buildChat(context, _botSettings.value),
+    );
+  }
+
+  Widget _buildChat(BuildContext context, BotSettings bot) {
     return ChangeNotifierProvider<ChatViewModel>.value(
       value: _vm,
       child: Consumer<ChatViewModel>(
@@ -202,6 +215,7 @@ class _AgentChatPageState extends State<AgentChatPage>
                   backgroundColor: p.bg,
                   appBar: _AppBar(
                     vm: vm,
+                    bot: bot,
                     isDark: _isDark,
                     onBack: widget.onBack,
                     onClear: vm.clearMessages,
@@ -219,6 +233,7 @@ class _AgentChatPageState extends State<AgentChatPage>
                           ? _ConnectingView()
                           : vm.messages.isEmpty
                               ? _EmptyView(
+                                  bot: bot,
                                   userName: _userName,
                                   onSuggestion: _send,
                                 )
@@ -230,6 +245,7 @@ class _AgentChatPageState extends State<AgentChatPage>
                                         16, 20, 16, 8),
                                     itemCount: vm.messages.length,
                                     itemBuilder: (_, i) => ChatMessageBubble(
+                                      bot: bot,
                                       message: vm.messages[i],
                                       onInteraction: _send,
                                     ),
@@ -237,7 +253,7 @@ class _AgentChatPageState extends State<AgentChatPage>
                                 ),
                     ),
 
-                    if (vm.isSending) const _TypingIndicator(),
+                    if (vm.isSending) _TypingIndicator(name: bot.name),
 
                     _InputBar(
                       controller: _textController,
@@ -339,6 +355,7 @@ class _PulsingBackButtonState extends State<_PulsingBackButton>
 
 class _AppBar extends StatelessWidget implements PreferredSizeWidget {
   final ChatViewModel vm;
+  final BotSettings bot;
   final VoidCallback? onBack;
   final VoidCallback onClear;
   final VoidCallback onToggleTheme;
@@ -346,6 +363,7 @@ class _AppBar extends StatelessWidget implements PreferredSizeWidget {
 
   const _AppBar({
     required this.vm,
+    required this.bot,
     required this.isDark,
     required this.onClear,
     required this.onToggleTheme,
@@ -371,40 +389,51 @@ class _AppBar extends StatelessWidget implements PreferredSizeWidget {
             )
           : null,
       title: Row(children: [
-        
-        Image.asset(ImagePath.appLogo, height: 32, fit: BoxFit.contain),
-        AnimatedContainer(
-          duration: const Duration(milliseconds: 400),
-          width: 8, height: 8,
-          margin: const EdgeInsets.only(right: 8),
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: vm.isConnected
-                ? const Color(0xFF4CAF50)
-                : vm.isConnecting
-                    ? Colors.amber
-                    : p.border,
-            boxShadow: vm.isConnected
-                ? [BoxShadow(
-                    color: const Color(0xFF4CAF50).withValues(alpha: 0.5),
-                    blurRadius: 6)]
-                : null,
-          ),
+        BotMascotView(
+          mascot: bot.mascot,
+          size: 40,
+          mood: vm.isSending ? BotMood.thinking : BotMood.idle,
+          animate: vm.isSending,
+          semanticLabel: bot.name,
         ),
-        const SizedBox(width: 8),
-        Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-          decoration: BoxDecoration(
-            color: p.lime.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: p.lime.withValues(alpha: 0.2)),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(bot.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.poppins(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w700,
+                      color: p.textPri)),
+              const SizedBox(height: 1),
+              Row(children: [
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 400),
+                  width: 7, height: 7,
+                  margin: const EdgeInsets.only(right: 6),
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: vm.isConnected
+                        ? const Color(0xFF4CAF50)
+                        : vm.isConnecting
+                            ? Colors.amber
+                            : p.border,
+                  ),
+                ),
+                Text(
+                    vm.isConnected
+                        ? 'Online'
+                        : vm.isConnecting
+                            ? 'Connecting…'
+                            : 'Offline',
+                    style: GoogleFonts.inter(fontSize: 11, color: p.textSub)),
+              ]),
+            ],
           ),
-          child: Text('AI',
-              style: GoogleFonts.inter(
-                  fontSize: 10,
-                  fontWeight: FontWeight.w700,
-                  color: p.limeText,
-                  letterSpacing: 0.5)),
         ),
       ]),
       actions: [
@@ -502,7 +531,7 @@ class _ConnectingView extends StatelessWidget {
               color: p.lime, strokeWidth: 2, strokeCap: StrokeCap.round),
         ),
         const SizedBox(height: 16),
-        Text('Connecting to your agent…',
+        Text('Waking your coach…',
             style: GoogleFonts.inter(color: p.textSub, fontSize: 13)),
       ]),
     );
@@ -512,9 +541,11 @@ class _ConnectingView extends StatelessWidget {
 // ── Empty / welcome view ──────────────────────────────────────────────────────
 
 class _EmptyView extends StatelessWidget {
+  final BotSettings bot;
   final String userName;
   final void Function(String) onSuggestion;
-  const _EmptyView({required this.userName, required this.onSuggestion});
+  const _EmptyView(
+      {required this.bot, required this.userName, required this.onSuggestion});
 
   @override
   Widget build(BuildContext context) {
@@ -524,12 +555,14 @@ class _EmptyView extends StatelessWidget {
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(28, 40, 28, 24),
       child: Column(children: [
-        Opacity(
-          opacity: p.isDark ? 0.06 : 0.08,
-          child: Image.asset(ImagePath.appLogo, width: 180, height: 180),
+        BotMascotView(
+          mascot: bot.mascot,
+          size: 132,
+          mood: BotMood.greet,
+          semanticLabel: bot.name,
         ),
 
-        const SizedBox(height: 28),
+        const SizedBox(height: 20),
 
         RichText(
           textAlign: TextAlign.center,
@@ -557,7 +590,7 @@ class _EmptyView extends StatelessWidget {
         const SizedBox(height: 10),
 
         Text(
-          'Your AI fitness agent.\nAsk me anything about training, nutrition,\nor tracking your progress.',
+          'I\'m ${bot.name}. I can see your active plan and every\nworkout you\'ve logged, so ask me about them,\nyour training or your nutrition.',
           textAlign: TextAlign.center,
           style: GoogleFonts.inter(
               color: p.textSub.withValues(alpha: 0.7),
@@ -647,31 +680,14 @@ class _SuggestionChip extends StatelessWidget {
 // ── Typing indicator ──────────────────────────────────────────────────────────
 
 class _TypingIndicator extends StatelessWidget {
-  const _TypingIndicator();
+  final String name;
+  const _TypingIndicator({required this.name});
 
   @override
-  Widget build(BuildContext context) {
-    final p = ChatThemeScope.of(context);
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
-      child: Row(children: [
-        Container(
-          width: 6, height: 6,
-          margin: const EdgeInsets.only(right: 8),
-          decoration: BoxDecoration(color: p.lime, shape: BoxShape.circle),
-        ),
-        Text('Agent is thinking…',
-            style: GoogleFonts.inter(
-                fontSize: 12,
-                color: p.textSub,
-                fontStyle: FontStyle.italic)),
-      ]),
-    )
-        .animate(onPlay: (c) => c.repeat(reverse: true))
-        .fadeIn(duration: 600.ms)
-        .then()
-        .fadeOut(duration: 600.ms);
-  }
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 2),
+        child: ThinkingLine(name),
+      );
 }
 
 // ── Input bar ─────────────────────────────────────────────────────────────────

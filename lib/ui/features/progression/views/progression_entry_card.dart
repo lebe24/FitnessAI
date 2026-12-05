@@ -10,6 +10,9 @@ class ProgressionEntryCard extends StatelessWidget {
   /// Changes waiting, for [ProgressionStatus.ready].
   final int readyCount;
 
+  /// The waiting changes came from a session note.
+  final bool fromNote;
+
   /// Sessions still to log before the next update, for
   /// [ProgressionStatus.building], and how many it takes in all.
   final int sessionsLeft;
@@ -23,6 +26,7 @@ class ProgressionEntryCard extends StatelessWidget {
     super.key,
     required this.status,
     this.readyCount = 0,
+    this.fromNote = false,
     this.sessionsLeft = 0,
     this.sessionsNeeded = 6,
     this.lastUpdated = '',
@@ -36,8 +40,10 @@ class ProgressionEntryCard extends StatelessWidget {
 
     final (title, body, cta) = switch (status) {
       ProgressionStatus.ready => (
-          '$readyCount updates ready',
-          'Your last 4 weeks show where to add weight, reps or sets.',
+          readyCount == 1 ? '1 update ready' : '$readyCount updates ready',
+          fromNote
+              ? 'Your coach read your session note. Review before anything changes.'
+              : 'Your last 4 weeks show where to add weight, reps or sets.',
           'Review update',
         ),
       ProgressionStatus.building => (

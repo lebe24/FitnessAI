@@ -10,6 +10,12 @@ import 'package:fitness/domain/models/workout_plan.dart';
 /// How the user says they feel today.
 enum Soreness { fresh, aBitSore, verySore }
 
+String sorenessLabel(Soreness s) => switch (s) {
+      Soreness.fresh => 'Fresh',
+      Soreness.aBitSore => 'A bit sore',
+      Soreness.verySore => 'Very sore',
+    };
+
 /// Whether more work fits this session.
 enum VolumeVerdict { room, enough, stop }
 

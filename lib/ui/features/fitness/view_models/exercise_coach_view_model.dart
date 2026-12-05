@@ -92,6 +92,12 @@ class ExerciseCoachViewModel extends ChangeNotifier {
   /// The latest reply, whatever was asked.
   CoachAnswer? get lastAnswer => _lastAnswer;
 
+  /// Recent visits to this exercise, newest first, as `Nov 23: 3 × 10 @ 60 kg`.
+  List<String> get recentHistory {
+    final date = DateFormat('MMM d', 'en_US');
+    return [for (final h in _history.entries.take(5)) '${date.format(h.date)}: ${historyLine(h)}'];
+  }
+
   void _notify() {
     if (!_disposed) notifyListeners();
   }
@@ -217,6 +223,52 @@ class ExerciseCoachViewModel extends ChangeNotifier {
   Future<void> suggest() => _ask(CoachAsk.suggest);
   Future<void> generateWorkout() => _ask(CoachAsk.workout);
 
+  /// A question the person typed. Null when it could not be asked.
+  Future<CoachAnswer?> chat(String question,
+      {String botName = '', List<CoachTurn> conversation = const []}) async {
+    final rec = _recommendation, load = _load;
+    if (!_allowed() || _busy != null || rec == null || load == null) return null;
+    _busy = CoachAsk.chat;
+    _notify();
+    _analytics?.coachAsked(CoachAsk.chat.name);
+    final answer = await _coach.ask(_request(CoachAsk.chat, rec, load,
+        question: question, botName: botName, conversation: conversation));
+    _busy = null;
+    if (_disposed) return null;
+    // The question itself is never sent to analytics.
+    if (answer.error != null) {
+      _analytics?.coachFailed(CoachAsk.chat.name, answer.error!.name);
+    } else {
+      _analytics?.coachReceived(CoachAsk.chat.name,
+          fromModel: answer.fromModel, verdict: load.verdict.name, suggestions: 0);
+    }
+    _notify();
+    return answer;
+  }
+
+  ExerciseCoachRequest _request(
+    CoachAsk ask,
+    ExerciseRecommendation rec,
+    SessionLoad load, {
+    String question = '',
+    String botName = '',
+    List<CoachTurn> conversation = const [],
+  }) =>
+      ExerciseCoachRequest(
+        ask: ask,
+        goal: _goal,
+        experience: _person?.experience,
+        exercise: exercise,
+        recommendation: rec,
+        history: recentHistory,
+        today: _today,
+        load: load,
+        candidates: _candidates,
+        question: question,
+        botName: botName,
+        conversation: conversation,
+      );
+
   Future<void> _ask(CoachAsk ask) async {
     final rec = _recommendation, load = _load;
     if (!_allowed() || _busy != null || rec == null || load == null) return;
@@ -224,19 +276,7 @@ class ExerciseCoachViewModel extends ChangeNotifier {
     _notify();
     _analytics?.coachAsked(ask.name);
 
-    final date = DateFormat('MMM d', 'en_US');
-    final request = ExerciseCoachRequest(
-      ask: ask,
-      goal: _goal,
-      experience: _person?.experience,
-      exercise: exercise,
-      recommendation: rec,
-      history: [for (final h in _history.entries.take(5)) '${date.format(h.date)}: ${historyLine(h)}'],
-      today: _today,
-      load: load,
-      candidates: _candidates,
-    );
-    final answer = await _coach.ask(request);
+    final answer = await _coach.ask(_request(ask, rec, load));
 
     _busy = null;
     // The check-in or the session may have changed while waiting.
@@ -246,6 +286,8 @@ class ExerciseCoachViewModel extends ChangeNotifier {
     }
     _lastAnswer = answer;
     switch (ask) {
+      case CoachAsk.chat:
+        break; // Asked through [chat].
       case CoachAsk.why:
         _why = answer;
       case CoachAsk.suggest:

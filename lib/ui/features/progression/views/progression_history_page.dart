@@ -189,7 +189,8 @@ class _TimelineRow extends StatelessWidget {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      '${update.changeCount} changes · ${update.wasAutomatic ? 'applied automatically' : 'you reviewed'}',
+                      '${update.changeCount} ${update.changeCount == 1 ? 'change' : 'changes'} · '
+                      '${update.fromNote ? 'from your session note' : update.wasAutomatic ? 'applied automatically' : 'you reviewed'}',
                       style: progBody(12, color: kProgMuted),
                     ),
                     const SizedBox(height: 12),
