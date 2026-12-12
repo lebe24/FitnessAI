@@ -84,6 +84,7 @@ Every event also carries `access_tier` (`free` / `trial` / `paid` / `complimenta
 | | `plan_update_applied` | `changes`, `skipped`, `automatic` |
 | | `plan_update_dismissed`, `plan_update_undone` | none |
 | | `session_note_saved` | none (the note itself is never sent) |
+| | `feature_request_sent` | `category`, `success` (the words are never sent) |
 | | `plan_note_adapted` | `outcome` (ready, no_change, unavailable, locked), `changes` |
 | Exercise coach | `exercise_coach_asked` | `mode` (why \| suggest \| workout \| chat), context fields |
 | | `exercise_coach_received` | `mode`, `from_model`, `verdict` (room \| enough \| stop), `suggestions` |
