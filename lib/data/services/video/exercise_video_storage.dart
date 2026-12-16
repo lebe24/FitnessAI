@@ -19,8 +19,9 @@ class CleanupReport {
 ///
 /// Files go in `exercise_videos/` under the app documents folder (`<id>.mp4`
 /// and `<id>.jpg`); the index is a Hive box, the same arrangement as
-/// `BodyScanStorage`. Videos never leave the device: only still frames are sent
-/// for analysis (doc/video_analysis_plan.md, D1).
+/// `BodyScanStorage`. Videos stay on the device: the quick check sends only still
+/// frames, and a video report uploads the clip for a few minutes and deletes it
+/// (doc/video_analysis_plan.md, D1; doc/video_report.md).
 ///
 /// A [ChangeNotifier] so the exercise page and the muscle page, which show the
 /// same videos, stay in step when one of them adds or deletes.

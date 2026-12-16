@@ -37,11 +37,13 @@ void main() {
     expect(find.textContaining('on this phone'), findsWidgets);
   });
 
-  testWidgets('says where videos live and that they are not uploaded', (t) async {
+  testWidgets('says where videos live, and when one is uploaded', (t) async {
     await t.runAsync(() async => env.add('Squat'));
     await show(t);
     expect(find.textContaining('only on this phone'), findsOneWidget);
-    expect(find.textContaining('never uploaded'), findsOneWidget);
+    expect(find.textContaining('A quick check sends a few small'), findsOneWidget);
+    expect(find.textContaining('video report uploads the clip'), findsOneWidget);
+    expect(find.textContaining('never uploaded'), findsNothing);
   });
 
   testWidgets('Delete all asks first, and Keep leaves everything', (t) async {

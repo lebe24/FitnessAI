@@ -74,6 +74,25 @@ abstract class VideoTools {
   /// Stop an [exportClip] in flight.
   Future<void> cancelExport();
 
+  /// Save the video at [path] into the phone's photo library. Throws
+  /// [VideoToolsException] with code `denied` when the user said no, or
+  /// [VideoToolsUnavailable] where there is no native support (send it through
+  /// the share sheet instead).
+  Future<void> saveVideoToPhotos(String path);
+
+  /// A small copy of [path] for the video report upload: H.264 at [bitRate],
+  /// at most [maxEdge] on the long side, 30 fps, no sound, the first [maxMs].
+  /// Completing [cancelled] stops it with [VideoExportCancelled].
+  Future<void> compressForUpload(
+    String path,
+    String outPath, {
+    int maxEdge = 1280,
+    int bitRate = 2000000,
+    int maxMs = 120000,
+    void Function(double progress)? onProgress,
+    Future<void>? cancelled,
+  });
+
   /// Greyscale frames at [timesMs], [width] pixels wide, for the motion map.
   Future<GrayFrames> grayFrames(String path, List<int> timesMs, {int width = 160});
 
@@ -195,6 +214,54 @@ class MethodChannelVideoTools implements VideoTools {
     } finally {
       running = false;
       if (_exportToken == token) _exportToken = null;
+    }
+  }
+
+  @override
+  Future<void> saveVideoToPhotos(String path) => _call<bool>('saveToPhotos', {'path': path});
+
+  @override
+  Future<void> compressForUpload(
+    String path,
+    String outPath, {
+    int maxEdge = 1280,
+    int bitRate = 2000000,
+    int maxMs = 120000,
+    void Function(double progress)? onProgress,
+    Future<void>? cancelled,
+  }) async {
+    final token = 'compress_${DateTime.now().microsecondsSinceEpoch}';
+    var running = true;
+    cancelled?.then((_) {
+      if (running) _call<Object?>('cancelExport', {'token': token}).ignore();
+    });
+
+    Future<void> poll() async {
+      while (running) {
+        await Future<void>.delayed(const Duration(milliseconds: 250));
+        if (!running) return;
+        try {
+          final p = await _call<double>('exportProgress', {'token': token});
+          if (running) onProgress?.call(p.clamp(0.0, 1.0));
+        } catch (_) {
+          return;
+        }
+      }
+    }
+
+    if (onProgress != null) poll();
+    try {
+      await _call<bool>('compressClip', {
+        'path': path,
+        'outPath': outPath,
+        'token': token,
+        'maxEdge': maxEdge,
+        'bitRate': bitRate,
+        'maxMs': maxMs,
+      });
+      onProgress?.call(1);
+    } finally {
+      running = false;
     }
   }
 

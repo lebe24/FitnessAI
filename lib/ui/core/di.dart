@@ -111,6 +111,13 @@ import 'package:fitness/data/services/video/form_analysis_runner.dart';
 import 'package:fitness/data/services/video/form_analysis_service.dart';
 import 'package:fitness/data/services/video/form_analysis_usage.dart';
 import 'package:fitness/data/services/video/video_import_service.dart';
+import 'package:fitness/data/services/video/video_report_notifier.dart';
+import 'package:fitness/ui/core/routes/app_router.dart';
+import 'package:fitness/ui/features/video/views/video_report_alert.dart';
+import 'package:fitness/data/services/video/video_report_runner.dart';
+import 'package:fitness/data/services/video/video_report_service.dart';
+import 'package:fitness/data/services/video/video_report_storage.dart';
+import 'package:fitness/data/services/video/video_report_usage.dart';
 import 'package:fitness/data/services/video/video_tools.dart';
 import 'package:fitness/data/services/billing/billing_bootstrap.dart';
 import 'package:fitness/data/services/billing/complimentary_access.dart';
@@ -165,12 +172,34 @@ Future<void> initDI() async {
   sl.registerLazySingleton<ExerciseVideoStorage>(() => ExerciseVideoStorage());
   sl.registerLazySingleton<FormAnalysisService>(() => FormAnalysisService());
   sl.registerLazySingleton<FormAnalysisUsage>(() => FormAnalysisUsage());
+  // Video report: the clip is uploaded for a few minutes (consent notice first),
+  // the finished report video comes back and the server copy is deleted.
+  sl.registerLazySingleton<VideoReportService>(() => VideoReportService());
+  sl.registerLazySingleton<VideoReportStorage>(() => VideoReportStorage());
+  sl.registerLazySingleton<VideoReportUsage>(() => VideoReportUsage());
   sl.registerLazySingleton<VideoImportService>(
       () => VideoImportService(tools: sl(), storage: sl()));
   sl.registerLazySingleton<FormAnalysisRunner>(() => FormAnalysisRunner(
       storage: sl(), tools: sl(), service: sl(), usage: sl()));
+  sl.registerLazySingleton<VideoReportRunner>(() => VideoReportRunner(
+      videos: sl(), storage: sl(), service: sl(), usage: sl(), tools: sl()));
   // Repair after a crash or a cleared file; nothing waits on it.
   unawaited(sl<ExerciseVideoStorage>().cleanUp());
+  // Tell the user when a report finishes, wherever they are (designs 54, 54b).
+  // Listening starts before resume(), so a report finished while the app was
+  // closed is announced too.
+  sl.registerLazySingleton<VideoReportNotifier>(() => VideoReportNotifier());
+  sl.registerLazySingleton<VideoReportAlerts>(() => VideoReportAlerts(
+        runner: sl(),
+        videos: sl(),
+        notifier: sl(),
+        reports: sl(),
+        navigatorKey: ScreenPaths.rootNavigatorKey,
+        canShow: () => ScreenPaths.pastSignIn,
+      ));
+  sl<VideoReportAlerts>().start();
+  // The video reports that were being made when the app closed carry on.
+  unawaited(sl<VideoReportRunner>().resume());
 
   sl.registerLazySingleton<ComplimentaryAccess>(
       () => ComplimentaryAccess(sl()));

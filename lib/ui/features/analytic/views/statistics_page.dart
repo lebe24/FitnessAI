@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:fitness/data/models/workout_log/workout_log_model.dart';
 import 'package:fitness/data/services/fitness/progress_photo_service.dart';
+import 'package:fitness/ui/features/analytic/views/workout_videos_card.dart';
 import 'package:fitness/ui/features/analytic/views/progress_report_widgets.dart';
 import 'package:fitness/data/services/workout_log/session_supabase_source.dart';
 import 'package:fitness/data/services/workout_log/workout_log_remote_service.dart';
@@ -678,6 +679,18 @@ class _StatisticsPageState extends State<StatisticsPage> {
                   onAdd: _showPhotoSourceSheet,
                   onTap: _openPhotoViewer,
                 ),
+              ),
+            ),
+
+            const SliverToBoxAdapter(child: SizedBox(height: 28)),
+
+            // ── Workout videos ────────────────────────────────────────────────
+            // Moved here from the Profile menu: the filmed sets, and their form
+            // reports, are progress too, and sit beside the progress photos.
+            const SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.symmetric(horizontal: 16),
+                child: WorkoutVideosCard(),
               ),
             ),
 

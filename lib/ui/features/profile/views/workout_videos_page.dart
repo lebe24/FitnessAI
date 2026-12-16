@@ -1,6 +1,8 @@
 import 'package:fitness/data/services/analytics/analytics.dart';
 import 'package:fitness/data/services/analytics/history_analytics.dart';
 import 'package:fitness/data/services/video/exercise_video_storage.dart';
+import 'package:fitness/data/services/video/video_report_runner.dart';
+import 'package:fitness/data/services/video/video_report_storage.dart';
 import 'package:fitness/domain/models/exercise_video.dart';
 import 'package:fitness/ui/core/di.dart';
 import 'package:fitness/ui/core/widgets/centered_title_bar.dart';
@@ -77,7 +79,7 @@ class _WorkoutVideosPageState extends State<WorkoutVideosPage> {
             style: GoogleFonts.poppins(
                 fontSize: 17, fontWeight: FontWeight.w600, color: Colors.white)),
         content: Text(
-          'Every video and form rating will be removed from this phone. This can’t be undone.',
+          'Every video, form rating and video report will be removed from this phone. This can’t be undone.',
           style: GoogleFonts.inter(fontSize: 13.5, height: 1.45, color: Colors.white70),
         ),
         actions: [
@@ -94,6 +96,13 @@ class _WorkoutVideosPageState extends State<WorkoutVideosPage> {
     );
     if (ok != true) return;
     final count = _videos?.length ?? 0;
+    if (sl.isRegistered<VideoReportRunner>()) {
+      final runner = sl<VideoReportRunner>();
+      for (final job in runner.runningJobs) {
+        runner.cancel(job.videoId);
+      }
+    }
+    if (sl.isRegistered<VideoReportStorage>()) await sl<VideoReportStorage>().deleteAll();
     await _storage.deleteAll();
     HistoryAnalytics.videosDeletedAll(count: count);
     if (!mounted) return;
@@ -192,8 +201,9 @@ class _Catalog extends StatelessWidget {
             child: Column(
               children: [
                 Text(
-                  'Your videos are stored only on this phone. They are never uploaded: when '
-                  'you analyse one, a few small still frames are sent to be rated and are not kept.',
+                  'Your videos are stored only on this phone. A quick check sends a few small '
+                  'still frames to be rated and does not keep them. A video report uploads the '
+                  'clip for a few minutes while it is analysed, then deletes it.',
                   textAlign: TextAlign.center,
                   style: GoogleFonts.inter(fontSize: 12, height: 1.55, color: _kDim),
                 ),

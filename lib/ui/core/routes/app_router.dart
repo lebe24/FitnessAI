@@ -39,7 +39,23 @@ class ScreenPaths {
   static const String chat = '/chat';
   static const String onboardingAnalysis = '/onboarding-analysis';
 
+  /// The app's top navigator: lets app-wide alerts (a finished video report)
+  /// show over whatever screen is open.
+  static final rootNavigatorKey = GlobalKey<NavigatorState>();
+
+  /// Screens an app-wide alert must not cover: it waits until the user is in.
+  static const _beforeSignIn = {splash, welcome, login, onboarding, onboardingAnalysis, analysis};
+
+  static bool get pastSignIn {
+    try {
+      return !_beforeSignIn.contains(appRouter.routerDelegate.currentConfiguration.uri.path);
+    } catch (_) {
+      return false; // no route yet
+    }
+  }
+
   static final appRouter = GoRouter(
+    navigatorKey: rootNavigatorKey,
     initialLocation: splash,
     routes: [
       GoRoute(path: welcome, builder: (context, state) => Welcome()),

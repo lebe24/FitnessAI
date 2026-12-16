@@ -8,6 +8,8 @@ import 'package:fitness/domain/models/exercise_video.dart';
 import 'package:fitness/domain/models/premium_feature.dart';
 import 'package:fitness/ui/core/di.dart';
 import 'package:fitness/ui/features/video/views/video_flow.dart';
+import 'package:fitness/ui/features/video/views/video_report_chip.dart';
+import 'package:fitness/ui/features/video/views/video_report_flow.dart';
 import 'package:fitness/ui/features/video/views/video_sheets.dart';
 import 'package:fitness/ui/features/video/views/video_widgets.dart';
 import 'package:flutter/material.dart';
@@ -311,17 +313,22 @@ class VideoCard extends StatelessWidget {
           Text(videoDate(video.recordedAt, now),
               style: GoogleFonts.inter(fontSize: 12, color: kVideoDim)),
           const SizedBox(height: 6),
-          if (analysing)
-            const SizedBox.shrink()
-          else if (video.isAnalysed)
-            GestureDetector(
-              onTap: () => openAnalysis(context, video.id),
-              child: RatingChip(analysis: video.analysis!),
-            )
-          else if (failed)
-            _RetryPill(error: job.error, onTap: () => analyseFlow(context, video))
-          else
-            _AnalysePill(locked: locked, onTap: () => analyseFlow(context, video)),
+          // The video report is the form check: its score once there is one,
+          // otherwise the button that makes it. An older quick-check rating
+          // still shows until a report replaces it.
+          VideoReportChip(
+            video: video,
+            orElse: analysing
+                ? const SizedBox.shrink()
+                : video.isAnalysed
+                    ? GestureDetector(
+                        onTap: () => openAnalysis(context, video.id),
+                        child: RatingChip(analysis: video.analysis!),
+                      )
+                    : failed
+                        ? _RetryPill(error: job.error, onTap: () => reportFlow(context, video))
+                        : _AnalysePill(locked: locked, onTap: () => reportFlow(context, video)),
+          ),
         ],
       ),
     );

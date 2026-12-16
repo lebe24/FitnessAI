@@ -80,6 +80,15 @@ abstract final class AnalyticsEvents {
   static const formAnalysisCompleted = 'form_analysis_completed'; // overall_score, confidence, camera_view, duration_ms
   static const formAnalysisFailed = 'form_analysis_failed'; //       reason
   static const formAnalysisResultViewed = 'form_analysis_result_viewed'; // overall_score
+  static const videoReportStarted = 'video_report_started'; //       size_mb, duration_s
+  static const videoReportCompleted = 'video_report_completed'; //   set_score, rep_count, duration_s
+  // reason, cause, http_status, stage, server_step, retries, size_mb, took_s, will_resume, resumed, app_state
+  static const videoReportFailed = 'video_report_failed';
+  static const videoReportRetried = 'video_report_retried'; //       stage, reason, cause, http_status, attempt
+  static const videoReportResumed = 'video_report_resumed'; //       how: launch | foreground
+  static const videoReportCompressSkipped = 'video_report_compress_skipped'; // code
+  static const videoReportViewed = 'video_report_viewed'; //         set_score
+  static const videoReportDownloaded = 'video_report_downloaded'; // kind: video | pdf
   static const muscleVideosOpened = 'muscle_videos_opened'; //       muscle
 
   // ── Stats tab: goal, weight, measurements, muscles ─────────────────────────

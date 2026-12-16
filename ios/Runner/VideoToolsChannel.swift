@@ -1,5 +1,6 @@
 import AVFoundation
 import Flutter
+import Photos
 import UIKit
 
 /// Video work the app does on the device: reading a clip's size, trimming and
@@ -14,6 +15,7 @@ import UIKit
 final class VideoToolsChannel {
   private let queue = DispatchQueue(label: "befit.video_tools", qos: .userInitiated)
   private var exports: [String: AVAssetExportSession] = [:]
+  private var compressors: [String: ClipCompressor] = [:]
   private let lock = NSLock()
 
   static func register(with messenger: FlutterBinaryMessenger) {
@@ -31,6 +33,10 @@ final class VideoToolsChannel {
     if call.method == "freeSpace" {
       return result(freeSpace())
     }
+    if call.method == "saveToPhotos" {
+      // Asks for "add only" access the first time; completes from Photos' callback.
+      return saveToPhotos(args, result: result)
+    }
     queue.async {
       do {
         let value: Any?
@@ -42,6 +48,10 @@ final class VideoToolsChannel {
         case "exportClip":
           // Completes later, from the export session's callback.
           try self.exportClip(args, result: result)
+          return
+        case "compressClip":
+          // Completes later, when the file is written.
+          try self.compressClip(args, result: result)
           return
         case "exportProgress": value = self.exportProgress(args)
         case "cancelExport": self.cancelExport(args); value = nil
@@ -338,12 +348,256 @@ final class VideoToolsChannel {
   private func exportProgress(_ args: [String: Any]) -> Double {
     guard let token = args["token"] as? String else { return 0 }
     lock.lock(); defer { lock.unlock() }
+    if let c = compressors[token] { return c.progress }
     return Double(exports[token]?.progress ?? 0)
   }
 
   private func cancelExport(_ args: [String: Any]) {
     guard let token = args["token"] as? String else { return }
-    lock.lock(); let session = exports[token]; lock.unlock()
+    lock.lock(); let session = exports[token]; let compressor = compressors[token]; lock.unlock()
     session?.cancelExport()
+    compressor?.cancel()
+  }
+
+  // MARK: - saveToPhotos
+
+  /// Save a video file into the Photos library (add-only access: BeFit never
+  /// reads the library through this). Errors: `denied`, `failed`, `bad_args`.
+  private func saveToPhotos(_ args: [String: Any], result: @escaping FlutterResult) {
+    guard let path = args["path"] as? String, FileManager.default.fileExists(atPath: path) else {
+      return result(FlutterError(code: "bad_args", message: "No such file", details: nil))
+    }
+    let url = URL(fileURLWithPath: path)
+    PHPhotoLibrary.requestAuthorization(for: .addOnly) { status in
+      guard status == .authorized || status == .limited else {
+        DispatchQueue.main.async {
+          result(FlutterError(code: "denied", message: "No permission to add to Photos", details: nil))
+        }
+        return
+      }
+      PHPhotoLibrary.shared().performChanges({
+        _ = PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url)
+      }) { ok, error in
+        DispatchQueue.main.async {
+          if ok {
+            result(true)
+          } else {
+            result(FlutterError(code: "failed", message: error?.localizedDescription ?? "Could not save", details: nil))
+          }
+        }
+      }
+    }
+  }
+
+  // MARK: - compressClip
+
+  /// Make a small copy for the video report upload (see [ClipCompressor]).
+  private func compressClip(_ args: [String: Any], result: @escaping FlutterResult) throws {
+    let asset = try self.asset(args)
+    guard let outPath = args["outPath"] as? String, let token = args["token"] as? String else {
+      throw VideoToolsError(code: "bad_args", message: "Missing output")
+    }
+    let compressor = ClipCompressor(
+      asset: asset,
+      outURL: URL(fileURLWithPath: outPath),
+      maxEdge: CGFloat((args["maxEdge"] as? NSNumber)?.doubleValue ?? 1280),
+      bitRate: (args["bitRate"] as? NSNumber)?.intValue ?? 2_000_000,
+      maxFps: (args["maxFps"] as? NSNumber)?.doubleValue ?? 30,
+      maxSeconds: ((args["maxMs"] as? NSNumber)?.doubleValue ?? 120_000) / 1000)
+    lock.lock(); compressors[token] = compressor; lock.unlock()
+    compressor.run { [weak self] failure in
+      self?.lock.lock(); self?.compressors[token] = nil; self?.lock.unlock()
+      DispatchQueue.main.async {
+        if let f = failure {
+          result(FlutterError(code: f.code, message: f.message, details: nil))
+        } else {
+          result(true)
+        }
+      }
+    }
+  }
+}
+
+// MARK: - ClipCompressor
+
+/// Re-encodes a clip for upload to the video report: H.264 at a set bit rate,
+/// at most [maxEdge] on the long side and [maxFps] frames a second, no sound.
+///
+/// AVAssetExportSession's presets cannot set a bit rate, and its 720p preset
+/// makes about 54 MB a minute, more than the server takes. At 2 Mbit/s a minute
+/// is about 15 MB, which is plenty for tracking a body. Plain AVFoundation, no
+/// UIKit or Flutter, so it can be checked on a Mac with the same code.
+final class ClipCompressor {
+  struct Failure: Error {
+    let code: String
+    let message: String
+  }
+
+  private let asset: AVAsset
+  private let outURL: URL
+  private let maxEdge: CGFloat
+  private let bitRate: Int
+  private let maxFps: Double
+  private let maxSeconds: Double
+  private let queue = DispatchQueue(label: "befit.clip_compressor", qos: .userInitiated)
+  private let lock = NSLock()
+  private var reader: AVAssetReader?
+  private var writer: AVAssetWriter?
+  private var _progress: Double = 0
+  private var cancelled = false
+  private var done = false
+
+  init(asset: AVAsset, outURL: URL, maxEdge: CGFloat = 1280, bitRate: Int = 2_000_000,
+       maxFps: Double = 30, maxSeconds: Double = 120) {
+    self.asset = asset
+    self.outURL = outURL
+    self.maxEdge = maxEdge
+    self.bitRate = bitRate
+    self.maxFps = maxFps
+    self.maxSeconds = maxSeconds
+  }
+
+  var progress: Double {
+    lock.lock(); defer { lock.unlock() }
+    return _progress
+  }
+
+  func cancel() {
+    lock.lock()
+    cancelled = true
+    let r = reader
+    lock.unlock()
+    r?.cancelReading()
+  }
+
+  /// Calls [completion] once, on a background queue: nil when the file is written.
+  func run(completion: @escaping (Failure?) -> Void) {
+    let finish: (Failure?) -> Void = { [weak self] failure in
+      guard let self = self else { return }
+      self.lock.lock()
+      let first = !self.done
+      self.done = true
+      self.lock.unlock()
+      if first { completion(failure) }
+    }
+    do {
+      try start(finish)
+    } catch let f as Failure {
+      finish(f)
+    } catch {
+      finish(Failure(code: "compress", message: error.localizedDescription))
+    }
+  }
+
+  private func start(_ finish: @escaping (Failure?) -> Void) throws {
+    guard let track = asset.tracks(withMediaType: .video).first else {
+      throw Failure(code: "no_video", message: "This file has no video")
+    }
+    let total = CMTimeGetSeconds(asset.duration)
+    let seconds = min(total.isFinite && total > 0 ? total : maxSeconds, maxSeconds)
+    let range = CMTimeRange(start: .zero, duration: CMTime(seconds: seconds, preferredTimescale: 600))
+
+    // Scale the stored frame (before rotation); the rotation is kept as metadata.
+    let natural = track.naturalSize
+    let longSide = max(abs(natural.width), abs(natural.height))
+    guard longSide > 0 else { throw Failure(code: "no_video", message: "This video has no size") }
+    let scale = min(1, maxEdge / longSide)
+    let width = max(2, Int((abs(natural.width) * scale / 2).rounded()) * 2)
+    let height = max(2, Int((abs(natural.height) * scale / 2).rounded()) * 2)
+
+    let reader = try AVAssetReader(asset: asset)
+    reader.timeRange = range
+    let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
+      kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+    ])
+    output.alwaysCopiesSampleData = false
+    guard reader.canAdd(output) else { throw Failure(code: "compress", message: "Can't read this video") }
+    reader.add(output)
+
+    try? FileManager.default.removeItem(at: outURL)
+    let writer = try AVAssetWriter(outputURL: outURL, fileType: .mp4)
+    writer.shouldOptimizeForNetworkUse = true
+    let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
+      AVVideoCodecKey: AVVideoCodecType.h264,
+      AVVideoWidthKey: width,
+      AVVideoHeightKey: height,
+      AVVideoCompressionPropertiesKey: [
+        AVVideoAverageBitRateKey: bitRate,
+        AVVideoMaxKeyFrameIntervalKey: Int(maxFps * 2),
+        AVVideoExpectedSourceFrameRateKey: Int(maxFps),
+        AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
+      ],
+    ])
+    input.transform = track.preferredTransform
+    input.expectsMediaDataInRealTime = false
+    guard writer.canAdd(input) else { throw Failure(code: "compress", message: "Can't write this video") }
+    writer.add(input)
+
+    lock.lock()
+    if cancelled { lock.unlock(); throw Failure(code: "cancelled", message: "Cancelled") }
+    self.reader = reader
+    self.writer = writer
+    lock.unlock()
+
+    guard reader.startReading() else {
+      throw Failure(code: "compress", message: reader.error?.localizedDescription ?? "Can't read this video")
+    }
+    guard writer.startWriting() else {
+      reader.cancelReading()
+      throw Failure(code: "compress", message: writer.error?.localizedDescription ?? "Can't write this video")
+    }
+    writer.startSession(atSourceTime: .zero)
+
+    // Keep frames at least this far apart: a 60 fps clip becomes 30 fps.
+    let minGap = 1 / maxFps - 0.004
+    var last = -Double.infinity
+
+    input.requestMediaDataWhenReady(on: queue) { [weak self] in
+      guard let self = self else { return }
+      while input.isReadyForMoreMediaData {
+        if self.isCancelled {
+          input.markAsFinished()
+          writer.cancelWriting()
+          try? FileManager.default.removeItem(at: self.outURL)
+          finish(Failure(code: "cancelled", message: "Cancelled"))
+          return
+        }
+        guard let sample = output.copyNextSampleBuffer() else {
+          input.markAsFinished()
+          if reader.status == .failed {
+            writer.cancelWriting()
+            finish(Failure(code: "compress", message: reader.error?.localizedDescription ?? "Reading failed"))
+            return
+          }
+          writer.finishWriting {
+            if writer.status == .completed {
+              self.setProgress(1)
+              finish(nil)
+            } else {
+              finish(Failure(code: "compress", message: writer.error?.localizedDescription ?? "Writing failed"))
+            }
+          }
+          return
+        }
+        let t = CMTimeGetSeconds(CMSampleBufferGetPresentationTimeStamp(sample))
+        if t - last < minGap { continue }
+        last = t
+        if !input.append(sample) {
+          reader.cancelReading()
+          finish(Failure(code: "compress", message: writer.error?.localizedDescription ?? "Writing failed"))
+          return
+        }
+        self.setProgress(seconds > 0 ? min(0.99, t / seconds) : 0)
+      }
+    }
+  }
+
+  private var isCancelled: Bool {
+    lock.lock(); defer { lock.unlock() }
+    return cancelled
+  }
+
+  private func setProgress(_ p: Double) {
+    lock.lock(); _progress = p; lock.unlock()
   }
 }
