@@ -1,10 +1,12 @@
 import 'dart:async';
 
+import 'package:fitness/data/services/notifications/notification_center.dart';
 import 'package:fitness/data/services/video/exercise_video_storage.dart';
 import 'package:fitness/data/services/video/video_report_notifier.dart';
 import 'package:fitness/data/services/video/video_report_runner.dart';
 import 'package:fitness/data/services/video/video_report_storage.dart';
 import 'package:fitness/data/services/video/video_report_usage.dart';
+import 'package:fitness/domain/models/app_notification.dart';
 import 'package:fitness/domain/models/exercise_video.dart';
 import 'package:fitness/domain/models/video_report.dart';
 import 'package:fitness/ui/features/video/views/video_report_page.dart';
@@ -29,6 +31,9 @@ class VideoReportAlerts with WidgetsBindingObserver {
   /// Where the finished reports are kept; the report page's own default when null.
   final VideoReportStorage? reports;
 
+  /// The inbox, which keeps a note of every finished report.
+  final NotificationCenter? inbox;
+
   /// False while the app is on a screen a dialog must not cover (the splash, sign
   /// in, onboarding): the dialog waits until it is true.
   final bool Function() canShow;
@@ -47,6 +52,7 @@ class VideoReportAlerts with WidgetsBindingObserver {
     required this.videos,
     this.notifier,
     this.reports,
+    this.inbox,
     bool Function()? canShow,
     this.retryEvery = const Duration(seconds: 2),
   }) : canShow = canShow ?? (() => true);
@@ -70,6 +76,7 @@ class VideoReportAlerts with WidgetsBindingObserver {
   }
 
   void _onFinished(ReportJob job) {
+    unawaited(_record(job));
     if (job.watched) return;
     if (!_inForeground) unawaited(_notify(job));
     _waiting.add(job);
@@ -108,6 +115,47 @@ class VideoReportAlerts with WidgetsBindingObserver {
         title: "We couldn't make your $name report",
         body: reportFailureTitle(job.error!),
       );
+    }
+  }
+
+  /// Into the inbox, read already when the user watched it finish.
+  Future<void> _record(ReportJob job) async {
+    final inbox = this.inbox;
+    if (inbox == null) return;
+    final name = _name(job);
+    final report = job.report;
+    // One notice per run of the report, however many times it is announced.
+    final run = job.jobId ?? '${DateTime.now().millisecondsSinceEpoch ~/ 60000}';
+    final AppNotification notice;
+    if (job.phase == ReportPhase.done) {
+      notice = AppNotification(
+        id: 'report-${job.videoId}-$run',
+        kind: NotificationKind.report,
+        title: 'Your $name report is ready',
+        body: report == null
+            ? 'Tap to watch it with the tracking drawn on.'
+            : '${_reps(report.repCount)} · set score ${report.setScore}/100.',
+        at: DateTime.now(),
+        read: job.watched,
+        action: 'report:${job.videoId}',
+      );
+    } else if (job.phase == ReportPhase.failed && job.error != null) {
+      notice = AppNotification(
+        id: 'report-${job.videoId}-$run-failed',
+        kind: NotificationKind.report,
+        title: "We couldn't make your $name report",
+        body: reportFailureTitle(job.error!),
+        at: DateTime.now(),
+        read: job.watched,
+        action: '/workout-videos',
+      );
+    } else {
+      return;
+    }
+    try {
+      await inbox.add(notice);
+    } catch (e) {
+      debugPrint('VideoReportAlerts: could not add to the inbox: $e');
     }
   }
 

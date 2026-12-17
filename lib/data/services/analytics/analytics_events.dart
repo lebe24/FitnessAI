@@ -165,6 +165,13 @@ abstract final class AnalyticsEvents {
   static const trialOfferShown = 'trial_offer_shown';
   static const trialEndingShown = 'trial_ending_shown';
 
+  // ── Notifications inbox ────────────────────────────────────────────────────
+  static const notificationsOpened = 'notifications_opened'; //   unread, total
+  static const notificationOpened = 'notification_opened'; //     kind, action
+  static const notificationRemoved = 'notification_removed'; //   kind
+  static const notificationsMarkedRead = 'notifications_marked_read'; // count
+  static const notificationSettingChanged = 'notification_setting_changed'; // setting, on
+
   // ── Privacy ────────────────────────────────────────────────────────────────
   // Sent once, just before collection stops, so the opt-out rate is visible.
   static const analyticsOptedOut = 'analytics_opted_out';

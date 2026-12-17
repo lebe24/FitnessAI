@@ -293,6 +293,13 @@ class SubscriptionService extends ChangeNotifier {
   /// True when the user cancelled but still has paid time remaining.
   bool get willRenew => _proEntitlement?.willRenew ?? false;
 
+  /// When the App Store last failed to charge for Pro, while access continues
+  /// in the grace period. Null when there is no payment problem.
+  DateTime? get billingIssueAt {
+    final raw = _proEntitlement?.billingIssueDetectedAt;
+    return raw == null ? null : DateTime.tryParse(raw);
+  }
+
   /// e.g. "monthly" / "yearly" — which product granted the entitlement.
   String? get activeProductId => _proEntitlement?.productIdentifier;
 

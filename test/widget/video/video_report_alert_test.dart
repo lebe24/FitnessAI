@@ -3,11 +3,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
+import 'package:fitness/data/services/notifications/notification_center.dart';
 import 'package:fitness/data/services/video/exercise_video_storage.dart';
 import 'package:fitness/data/services/video/video_report_notifier.dart';
 import 'package:fitness/data/services/video/video_report_runner.dart';
 import 'package:fitness/data/services/video/video_report_service.dart';
 import 'package:fitness/data/services/video/video_report_storage.dart';
+import 'package:fitness/domain/models/app_notification.dart';
 import 'package:fitness/domain/models/exercise_video.dart';
 import 'package:fitness/domain/models/video_report.dart';
 import 'package:fitness/ui/features/video/views/video_report_alert.dart';
@@ -16,6 +18,8 @@ import 'package:fitness/ui/features/video/views/video_report_sheets.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
+
+import '../../unit/notifications/fakes.dart';
 
 VideoReport _report() => VideoReport.tryFromJson(
     jsonDecode(File('test/fixtures/video_report_incline_press.json').readAsStringSync()) as Map<String, dynamic>)!;
@@ -144,6 +148,7 @@ void main() {
     late _Notifier notifier;
     late GlobalKey<NavigatorState> key;
     late VideoReportAlerts alerts;
+    late NotificationCenter inbox;
     var allowed = true;
 
     Future<void> pumpApp(WidgetTester t) async {
@@ -151,12 +156,15 @@ void main() {
       notifier = _Notifier();
       key = GlobalKey<NavigatorState>();
       allowed = true;
+      inbox = NotificationCenter(store: MemoryStore(), cloud: FakeCloud(), alerts: FakeAlerts());
+      addTearDown(inbox.dispose);
       alerts = VideoReportAlerts(
         runner: runner,
         navigatorKey: key,
         videos: runner.videos,
         notifier: notifier,
         reports: runner.storage,
+        inbox: inbox,
         canShow: () => allowed,
         retryEvery: const Duration(milliseconds: 100),
       )..start();
@@ -175,6 +183,36 @@ void main() {
       expect(find.text('Home'), findsOneWidget);
       expect(find.text('Your Incline Smith Press report is ready'), findsOneWidget);
       expect(notifier.shown, isEmpty); // the app is open: no phone notification
+    });
+
+    testWidgets('a finished report goes in the inbox, opening the report', (t) async {
+      await pumpApp(t);
+      runner.controller.add(done());
+      await t.pumpAndSettle();
+      final n = inbox.items.single;
+      expect(n.kind, NotificationKind.report);
+      expect(n.title, 'Your Incline Smith Press report is ready');
+      expect(n.action, 'report:v1');
+      expect(n.read, isFalse);
+    });
+
+    testWidgets('one watched as it finished goes in the inbox already read', (t) async {
+      await pumpApp(t);
+      runner.controller.add(done(watched: true));
+      await t.pumpAndSettle();
+      expect(inbox.items.single.read, isTrue);
+      expect(inbox.unread, 0);
+    });
+
+    testWidgets('a failed report goes in the inbox, opening the videos', (t) async {
+      await pumpApp(t);
+      runner.controller.add(ReportJob.seeded('v1',
+          exerciseName: 'Incline Smith Press',
+          phase: ReportPhase.failed,
+          error: const VideoReportException(VideoReportFailure.other, 'x')));
+      await t.pumpAndSettle();
+      expect(inbox.items.single.title, "We couldn't make your Incline Smith Press report");
+      expect(inbox.items.single.action, '/workout-videos');
     });
 
     testWidgets('leaves a report alone while its own screen is showing it', (t) async {

@@ -21,7 +21,10 @@ import 'package:fitness/ui/features/fitness/view_models/fitness_view_model.dart'
 import 'package:fitness/ui/features/fitness/views/motivation_schedule_sheet.dart';
 import 'package:fitness/ui/features/fitness/view_models/motivation_view_model.dart';
 import 'package:fitness/data/services/motivation/motivation_notification_service.dart';
-import 'package:fitness/ui/features/fitness/views/streak_sheet.dart';
+import 'package:fitness/ui/features/notifications/views/notification_bell.dart';
+import 'package:fitness/ui/features/notifications/views/notifications_page.dart';
+import 'package:fitness/data/services/notifications/notification_center.dart';
+import 'package:fitness/data/services/notifications/notification_feeds.dart';
 import 'package:fitness/ui/features/fitness/views/workout_modal.dart';
 import 'package:fitness/data/services/fitness/body_composition_service.dart';
 import 'package:fitness/data/services/fitness/body_scan_storage.dart';
@@ -44,7 +47,6 @@ import 'package:fitness/ui/features/fitness/views/trial_ending_dialog.dart';
 
 // ── Design tokens ──────────────────────────────────────────────────────────────
 const _kLime     = Color(0xFFCCFF00);
-const _kLimeDim  = Color(0x26CCFF00);
 const _kCard     = Color(0xFF111318);
 const _kBorder   = Color(0xFF1E2330);
 const _kDimWhite = Color(0x80FFFFFF);
@@ -64,15 +66,20 @@ class _FitnessHomePageState extends State<FitnessHomePage> {
   DateTime           _selectedDate    = DateTime.now();
 
   final _motivationVm = sl<MotivationViewModel>();
+  FitnessViewModel? _fitnessVm;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      context.read<FitnessViewModel>().loadFitnessPlans();
+      _fitnessVm = context.read<FitnessViewModel>()..addListener(_feedStreak);
+      _fitnessVm!.loadFitnessPlans();
       _motivationVm.load();
       _maybeRemindTrialEnding();
+      // Home is reached only after onboarding: the moment to offer the trial
+      // to someone who closed the onboarding offer.
+      unawaited(sl<NotificationFeeds>().offerTrial());
     });
     _greetingTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       if (mounted) {
@@ -87,6 +94,7 @@ class _FitnessHomePageState extends State<FitnessHomePage> {
   @override
   void dispose() {
     _greetingTimer?.cancel();
+    _fitnessVm?.removeListener(_feedStreak);
     super.dispose();
   }
 
@@ -234,14 +242,31 @@ class _FitnessHomePageState extends State<FitnessHomePage> {
     }
   }
 
-  void _openStreakSheet(int streak) {
-    _trackCard('streak');
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => StreakSheet(streak: streak),
-    );
+  void _openNotifications() {
+    _trackCard('notifications');
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => NotificationsPage(
+        center: sl<NotificationCenter>(),
+        feeds: sl<NotificationFeeds>(),
+      ),
+    ));
+  }
+
+  /// Hands the plan and the streak to the inbox, for training day reminders
+  /// and milestones, each time they change.
+  void _feedStreak() {
+    if (!mounted) return;
+    final vm = context.read<FitnessViewModel>();
+    if (vm.isLoading) return;
+    unawaited(sl<NotificationFeeds>().streakChanged(
+      streak: vm.streak,
+      completedDates: vm.completedDates,
+      trainingDays: {
+        for (final e in vm.workoutMappings.entries)
+          if (e.value.workoutDay != null)
+            DateTime(e.key.year, e.key.month, e.key.day): e.value.workoutDay!.focus,
+      },
+    ));
   }
 
 
@@ -351,10 +376,7 @@ class _FitnessHomePageState extends State<FitnessHomePage> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            _HomeHeader(
-              streak: fitnessVm.streak,
-              onStreakTap: () => _openStreakSheet(fitnessVm.streak),
-            ),
+            _HomeHeader(onBellTap: _openNotifications),
             const SizedBox(height: 14),
             _GreetingLine(
               greeting: _greeting,
@@ -1440,9 +1462,8 @@ class _ToneOption extends StatelessWidget {
 // ─── Header ───────────────────────────────────────────────────────────────────
 
 class _HomeHeader extends StatelessWidget {
-  final int streak;
-  final VoidCallback onStreakTap;
-  const _HomeHeader({required this.streak, required this.onStreakTap});
+  final VoidCallback onBellTap;
+  const _HomeHeader({required this.onBellTap});
 
   @override
   Widget build(BuildContext context) {
@@ -1453,70 +1474,8 @@ class _HomeHeader extends StatelessWidget {
           width: 70, height: 70,
           child: Image.asset(ImagePath.appLogo),
         ),
-        _StreakBadge(streak: streak, onTap: onStreakTap),
+        NotificationBell(center: sl<NotificationCenter>(), onTap: onBellTap),
       ],
-    );
-  }
-}
-
-class _StreakBadge extends StatelessWidget {
-  final int streak;
-  final VoidCallback onTap;
-  const _StreakBadge({required this.streak, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    final active = streak > 0;
-    return GestureDetector(
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 250),
-        curve: Curves.easeOut,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-        decoration: BoxDecoration(
-          color: _kCard,
-          borderRadius: BorderRadius.circular(24),
-          border: Border.all(
-            color: active
-                ? _kLime.withValues(alpha: 0.55)
-                : Colors.white.withValues(alpha: 0.12),
-            width: 1.5,
-          ),
-          boxShadow: active
-              ? [BoxShadow(
-                  color: _kLime.withValues(alpha: 0.18),
-                  blurRadius: 16, offset: const Offset(0, 4))]
-              : null,
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 26, height: 26,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: active ? _kLimeDim : Colors.white.withValues(alpha: 0.06),
-              ),
-              child: Icon(Icons.local_fire_department_rounded,
-                  size: 15, color: active ? _kLime : Colors.white38),
-            ),
-            const SizedBox(width: 8),
-            Text(
-              '$streak',
-              style: GoogleFonts.poppins(
-                fontSize: 15, fontWeight: FontWeight.w800,
-                color: active ? _kLime : Colors.white38),
-            ),
-            const SizedBox(width: 4),
-            Text(
-              streak == 1 ? 'day' : 'days',
-              style: GoogleFonts.poppins(
-                fontSize: 11, fontWeight: FontWeight.w400,
-                color: Colors.white.withValues(alpha: 0.35)),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }
