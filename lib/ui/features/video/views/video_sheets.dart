@@ -70,17 +70,17 @@ Future<bool> showRecordingTips(BuildContext context, {bool forRecording = false}
           Text('The angle matters more than anything else for a good rating.',
               style: GoogleFonts.inter(fontSize: 13, height: 1.4, color: kVideoDim)),
           const SizedBox(height: 18),
-          const _Tip(Icons.swap_horiz_rounded, 'Film from the side',
+          const VideoTip(Icons.swap_horiz_rounded, 'Film from the side',
               'A side view shows your back, depth and bar path. From behind or in front, the AI can only judge part of it.'),
-          const _Tip(Icons.height_rounded, 'Phone at hip height, about 3 m away',
+          const VideoTip(Icons.height_rounded, 'Phone at hip height, about 3 m away',
               'Prop it against a bag or rack so it stays steady.'),
-          const _Tip(Icons.accessibility_new_rounded, 'Whole body in frame',
+          const VideoTip(Icons.accessibility_new_rounded, 'Whole body in frame',
               'Head to feet, with the bar or weights included.'),
-          const _Tip(Icons.visibility_off_outlined, 'Nothing in front of the lens',
+          const VideoTip(Icons.visibility_off_outlined, 'Nothing in front of the lens',
               'Keep plates, racks and people out of the way.'),
-          const _Tip(Icons.person_outline_rounded, 'Just you in the shot',
+          const VideoTip(Icons.person_outline_rounded, 'Just you in the shot',
               'Other people in the frame can be confused with you, and it is kinder not to film them.'),
-          const _Tip(Icons.looks_one_outlined, 'One set per clip',
+          const VideoTip(Icons.looks_one_outlined, 'One set per clip',
               'Start recording just before you lift and stop just after.'),
           const SizedBox(height: 10),
           VideoPrimaryButton(
@@ -95,11 +95,11 @@ Future<bool> showRecordingTips(BuildContext context, {bool forRecording = false}
   return go ?? false;
 }
 
-class _Tip extends StatelessWidget {
+class VideoTip extends StatelessWidget {
   final IconData icon;
   final String title;
   final String body;
-  const _Tip(this.icon, this.title, this.body);
+  const VideoTip(this.icon, this.title, this.body, {super.key});
 
   @override
   Widget build(BuildContext context) => Padding(
@@ -152,13 +152,14 @@ Future<bool> ensureAnalysisNotice(BuildContext context) async {
               style: GoogleFonts.poppins(
                   fontSize: 20, fontWeight: FontWeight.w700, color: Colors.white)),
           const SizedBox(height: 14),
-          const _Tip(Icons.phone_iphone_rounded, 'Your video stays on this phone',
-              'It is never uploaded. Deleting the app deletes your videos.'),
-          const _Tip(Icons.image_outlined, 'A few still frames are sent',
+          const VideoTip(Icons.phone_iphone_rounded, 'Your video stays on this phone',
+              'The quick check never uploads it. (A video report does, and says so first.) '
+              'Deleting the app deletes your videos.'),
+          const VideoTip(Icons.image_outlined, 'A few still frames are sent',
               'About 8 to 12 small pictures, cropped around you where possible, go to our AI provider to be rated. They are not kept.'),
-          const _Tip(Icons.groups_outlined, 'Other people in the shot',
+          const VideoTip(Icons.groups_outlined, 'Other people in the shot',
               'Frames are cropped to you, but bystanders can still appear. Try not to film other people.'),
-          const _Tip(Icons.health_and_safety_outlined, 'Guidance, not medical advice',
+          const VideoTip(Icons.health_and_safety_outlined, 'Guidance, not medical advice',
               'Ratings are for general fitness guidance. Stop if something hurts and see a professional.'),
           const SizedBox(height: 10),
           VideoPrimaryButton(

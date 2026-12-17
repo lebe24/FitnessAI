@@ -4,6 +4,7 @@ import 'package:fitness/domain/models/exercise_video.dart';
 import 'package:fitness/domain/models/muscle.dart';
 import 'package:fitness/ui/core/di.dart';
 import 'package:fitness/ui/features/video/views/video_flow.dart';
+import 'package:fitness/ui/features/video/views/video_report_chip.dart';
 import 'package:fitness/ui/features/video/views/video_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -141,14 +142,15 @@ class _VideoRow extends StatelessWidget {
                       style: GoogleFonts.inter(fontSize: 12.5, color: kVideoDim),
                     ),
                     const SizedBox(height: 8),
-                    if (video.isAnalysed)
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: RatingChip(analysis: video.analysis!),
-                      )
-                    else
-                      Text('Not analysed',
-                          style: GoogleFonts.inter(fontSize: 12, color: Colors.white38)),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: VideoReportChip(
+                        video: video,
+                        orElse: video.isAnalysed
+                            ? RatingChip(analysis: video.analysis!)
+                            : Text('Not analysed', style: GoogleFonts.inter(fontSize: 12, color: Colors.white38)),
+                      ),
+                    ),
                   ],
                 ),
               ),

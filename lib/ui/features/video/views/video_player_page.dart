@@ -3,9 +3,13 @@ import 'dart:async';
 import 'package:fitness/data/services/analytics/video_analytics.dart';
 import 'package:fitness/data/services/video/exercise_video_storage.dart';
 import 'package:fitness/data/services/video/form_analysis_runner.dart';
+import 'package:fitness/data/services/video/video_report_runner.dart';
+import 'package:fitness/data/services/video/video_report_storage.dart';
 import 'package:fitness/domain/models/exercise_video.dart';
+import 'package:fitness/domain/models/video_report.dart';
 import 'package:fitness/ui/core/di.dart';
 import 'package:fitness/ui/features/video/views/video_flow.dart';
+import 'package:fitness/ui/features/video/views/video_report_flow.dart';
 import 'package:fitness/ui/features/video/views/video_widgets.dart';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -24,6 +28,11 @@ class VideoPlayerPage extends StatefulWidget {
 class _VideoPlayerPageState extends State<VideoPlayerPage> {
   late final ExerciseVideoStorage _storage = sl<ExerciseVideoStorage>();
   late final FormAnalysisRunner _runner = sl<FormAnalysisRunner>();
+  late final VideoReportRunner _reportRunner = sl<VideoReportRunner>();
+  late final VideoReportStorage _reports = sl<VideoReportStorage>();
+
+  /// The finished report for this video, if it has one.
+  VideoReport? _report;
 
   ExerciseVideo? _video;
   VideoPlayerController? _controller;
@@ -37,6 +46,8 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
   void initState() {
     super.initState();
     _storage.addListener(_refresh);
+    _reports.addListener(_loadReport);
+    _loadReport();
     _load();
   }
 
@@ -74,6 +85,11 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
     setState(() {});
   }
 
+  Future<void> _loadReport() async {
+    final stored = await _reports.read(widget.videoId);
+    if (mounted) setState(() => _report = stored?.report);
+  }
+
   Future<void> _refresh() async {
     final v = await _storage.byId(widget.videoId);
     if (!mounted) return;
@@ -87,6 +103,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
   @override
   void dispose() {
     _storage.removeListener(_refresh);
+    _reports.removeListener(_loadReport);
     // Release the decoder so a long clip's memory is freed when the page closes.
     _controller
       ?..removeListener(_onTick)
@@ -142,12 +159,17 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
                 child: ListenableBuilder(
-                  listenable: _runner,
+                  listenable: Listenable.merge([_runner, _reportRunner]),
                   builder: (context, _) => _Actions(
                     video: video,
                     runner: _runner,
-                    onAnalyse: () => analyseFlow(context, video),
+                    reportRunner: _reportRunner,
+                    report: _report,
+                    // Every lift gets the video report. reportFlow falls back to the
+                    // quick check only while the server has reports switched off.
+                    onAnalyse: () => reportFlow(context, video),
                     onOpen: () => openAnalysis(context, video.id),
+                    onReport: () => reportFlow(context, video),
                   ),
                 ),
               ),
@@ -300,17 +322,53 @@ class _Controls extends StatelessWidget {
 class _Actions extends StatelessWidget {
   final ExerciseVideo video;
   final FormAnalysisRunner runner;
+  final VideoReportRunner reportRunner;
+  final VideoReport? report;
   final VoidCallback onAnalyse;
   final VoidCallback onOpen;
+  final VoidCallback onReport;
   const _Actions({
     required this.video,
     required this.runner,
+    required this.reportRunner,
+    required this.report,
     required this.onAnalyse,
     required this.onOpen,
+    required this.onReport,
   });
 
   @override
   Widget build(BuildContext context) {
+    final reportJob = reportRunner.jobFor(video.id);
+    if (reportJob != null && reportJob.isRunning) {
+      return ListenableBuilder(
+        listenable: reportJob,
+        builder: (context, _) => GestureDetector(
+          onTap: onReport,
+          behavior: HitTestBehavior.opaque,
+          child: Row(
+            children: [
+              const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(strokeWidth: 2.5, color: kVideoLime),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  reportJob.phase == ReportPhase.processing && reportJob.progress > 0
+                      ? 'Making your video report… ${(reportJob.progress * 100).round()}%'
+                      : 'Making your video report…',
+                  style: GoogleFonts.inter(fontSize: 13, color: Colors.white70),
+                ),
+              ),
+              Text('See progress', style: GoogleFonts.inter(fontSize: 13, color: kVideoLime)),
+            ],
+          ),
+        ),
+      );
+    }
+
     final job = runner.jobFor(video.id);
     if (job != null && job.isRunning) {
       return Row(
@@ -332,19 +390,32 @@ class _Actions extends StatelessWidget {
         ],
       );
     }
-    if (video.isAnalysed) {
-      return Row(
-        children: [
-          RatingChip(analysis: video.analysis!),
-          const SizedBox(width: 12),
-          Expanded(child: VideoPrimaryButton(label: 'View analysis', onTap: onOpen)),
-        ],
+
+    final r = report;
+    // A finished report is the main thing to look at.
+    if (r != null) {
+      return VideoPrimaryButton(
+        label: 'View video report · ${r.setScore}/100',
+        icon: Icons.insights_rounded,
+        onTap: onReport,
       );
     }
-    return VideoPrimaryButton(
-      label: 'Analyse my form',
-      icon: Icons.auto_awesome_rounded,
-      onTap: onAnalyse,
+    final analyse = VideoPrimaryButton(label: 'Analyse my form', icon: Icons.auto_awesome_rounded, onTap: onAnalyse);
+    if (!video.isAnalysed) return analyse;
+    // A quick check made before video reports existed stays viewable.
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        analyse,
+        const SizedBox(height: 10),
+        VideoSecondaryButton(
+          label: video.analysis!.overallScore == null
+              ? 'Earlier quick check'
+              : 'Earlier quick check · ${video.analysis!.overallScore}/10',
+          icon: Icons.history_rounded,
+          onTap: onOpen,
+        ),
+      ],
     );
   }
 }

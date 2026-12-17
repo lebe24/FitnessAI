@@ -129,6 +129,44 @@ class FakeVideoTools implements VideoTools {
   @override
   Future<void> cancelExport() async => cancelCalls++;
 
+  final savedToPhotos = <String>[];
+  Object? saveError;
+
+  @override
+  Future<void> saveVideoToPhotos(String path) async {
+    if (saveError != null) throw saveError!;
+    savedToPhotos.add(path);
+  }
+
+  int compressCalls = 0;
+  Object? compressError;
+
+  /// Size of the copy [compressForUpload] writes.
+  int compressedBytes = 16;
+  int? lastCompressMaxMs;
+
+  /// Called while a compression "runs", with its cancel signal.
+  Future<void> Function(Future<void>? cancelled)? duringCompress;
+
+  @override
+  Future<void> compressForUpload(
+    String path,
+    String outPath, {
+    int maxEdge = 1280,
+    int bitRate = 2000000,
+    int maxMs = 120000,
+    void Function(double progress)? onProgress,
+    Future<void>? cancelled,
+  }) async {
+    compressCalls++;
+    lastCompressMaxMs = maxMs;
+    onProgress?.call(0.5);
+    await duringCompress?.call(cancelled);
+    if (compressError != null) throw compressError!;
+    await File(outPath).writeAsBytes(List.filled(compressedBytes, 2));
+    onProgress?.call(1);
+  }
+
   @override
   Future<GrayFrames> grayFrames(String path, List<int> timesMs, {int width = 160}) async {
     grayCalls++;

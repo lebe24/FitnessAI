@@ -76,7 +76,8 @@ class FormAnalysisResult {
 }
 
 /// Sends a clip's chosen frames to `POST /api/v1/analysis/form` and reads back
-/// the rating. The video itself is never uploaded.
+/// the rating. The video itself is not uploaded here (a video report is the
+/// path that does that: [VideoReportService]).
 class FormAnalysisService {
   final Dio _dio;
 

@@ -4,6 +4,8 @@ import 'package:fitness/data/services/video/form_analysis_runner.dart';
 import 'package:fitness/data/services/video/form_analysis_service.dart';
 import 'package:fitness/data/services/video/video_import_service.dart';
 import 'package:fitness/data/services/video/video_notice_storage.dart';
+import 'package:fitness/data/services/video/video_report_runner.dart';
+import 'package:fitness/data/services/video/video_report_storage.dart';
 import 'package:fitness/data/services/video/video_tools.dart';
 import 'package:fitness/domain/models/exercise_video.dart';
 import 'package:fitness/domain/models/premium_feature.dart';
@@ -202,7 +204,7 @@ Future<bool> confirmDeleteVideo(
               fontSize: 17, fontWeight: FontWeight.w600, color: Colors.white)),
       content: Text(
         video.isAnalysed
-            ? 'The video and its form rating will be removed from this phone. This can’t be undone.'
+            ? 'The video, its form rating and any video report will be removed from this phone. This can’t be undone.'
             : 'The video will be removed from this phone. This can’t be undone.',
         style: GoogleFonts.inter(fontSize: 13.5, height: 1.45, color: Colors.white70),
       ),
@@ -221,6 +223,10 @@ Future<bool> confirmDeleteVideo(
   if (ok != true) return false;
   // Stop an analysis in flight first, so it doesn't write into a deleted video.
   (runner ?? sl<FormAnalysisRunner>()).cancel(video.id);
+  // Its video report goes with it: a report is made from this clip and has no
+  // life of its own. (Skipped where the report feature is not set up.)
+  if (sl.isRegistered<VideoReportRunner>()) sl<VideoReportRunner>().cancel(video.id);
+  if (sl.isRegistered<VideoReportStorage>()) await sl<VideoReportStorage>().delete(video.id);
   await (storage ?? sl<ExerciseVideoStorage>()).delete(video.id);
   VideoAnalytics.deleted(analysed: video.isAnalysed);
   return true;

@@ -6,6 +6,7 @@ class VideoNoticeStorage {
   static const _boxName = 'app_settings';
   static const _tipsKey = 'video_recording_tips_seen';
   static const _consentKey = 'form_analysis_notice_accepted';
+  static const _reportConsentKey = 'video_report_notice_accepted';
 
   static Future<bool> _flag(String key) async {
     try {
@@ -36,4 +37,9 @@ class VideoNoticeStorage {
   /// an AI provider, and bystanders can be in the shot.
   static Future<bool> analysisNoticeAccepted() => _flag(_consentKey);
   static Future<void> markAnalysisNoticeAccepted() => _set(_consentKey);
+
+  /// The notice before the first video report. Different from the one above on
+  /// the point that matters: the whole clip is uploaded (and deleted again).
+  static Future<bool> reportNoticeAccepted() => _flag(_reportConsentKey);
+  static Future<void> markReportNoticeAccepted() => _set(_reportConsentKey);
 }
