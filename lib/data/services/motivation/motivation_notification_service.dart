@@ -32,6 +32,11 @@ class MotivationNotificationService {
       FlutterLocalNotificationsPlugin();
   bool _ready = false;
 
+  /// Told what is scheduled each time it changes (an empty list when the
+  /// messages are cancelled), so the inbox shows each one as it arrives.
+  void Function(List<({DateTime at, MotivationMessage message})> scheduled)?
+      onScheduled;
+
   Future<void> init() async {
     if (_ready) return;
     tzdata.initializeTimeZones();
@@ -101,8 +106,12 @@ class MotivationNotificationService {
     required int minute,
   }) async {
     await init();
-    await cancelAll();
-    if (messages.isEmpty) return;
+    await _cancelOwn();
+    final scheduled = <({DateTime at, MotivationMessage message})>[];
+    if (messages.isEmpty) {
+      onScheduled?.call(scheduled);
+      return;
+    }
 
     for (var i = 0; i < messages.length; i++) {
       final m = messages[i];
@@ -117,10 +126,12 @@ class MotivationNotificationService {
           androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
           matchDateTimeComponents: null, // one-shot per message, not repeating
         );
+        scheduled.add((at: when, message: m));
       } catch (e) {
         debugPrint('Motivation schedule failed for day $i: $e');
       }
     }
+    onScheduled?.call(scheduled);
   }
 
   /// The next occurrence of the given wall-clock time, today if it hasn't
@@ -162,6 +173,11 @@ class MotivationNotificationService {
   }
 
   Future<void> cancelAll() async {
+    await _cancelOwn();
+    onScheduled?.call(const []);
+  }
+
+  Future<void> _cancelOwn() async {
     await init();
     // Only clear our own id range — other features may schedule notifications.
     final pending = await _plugin.pendingNotificationRequests();

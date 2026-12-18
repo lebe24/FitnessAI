@@ -1,3 +1,8 @@
+import 'package:fitness/data/services/notifications/notification_center.dart';
+import 'package:fitness/data/services/notifications/notification_cloud.dart';
+import 'package:fitness/data/services/notifications/notification_feeds.dart';
+import 'package:fitness/data/services/notifications/notification_store.dart';
+import 'package:fitness/data/services/notifications/phone_alerts.dart';
 import 'package:fitness/data/services/energy/bot_settings_store.dart';
 import 'package:fitness/data/services/energy/energy_coach_service.dart';
 import 'package:fitness/ui/features/energy/view_models/bot_settings_controller.dart';
@@ -188,12 +193,20 @@ Future<void> initDI() async {
   // Tell the user when a report finishes, wherever they are (designs 54, 54b).
   // Listening starts before resume(), so a report finished while the app was
   // closed is announced too.
+  // ── Notifications inbox (designs 44 to 46b) ───────────────────────────────
+  // Registered before the report alerts, which add finished reports to it.
+  sl.registerLazySingleton<NotificationCenter>(() => NotificationCenter(
+        store: HiveNotificationStore(),
+        cloud: DioNotificationCloud(),
+        alerts: LocalPhoneAlerts(prepare: () => sl<MotivationNotificationService>().init()),
+      ));
   sl.registerLazySingleton<VideoReportNotifier>(() => VideoReportNotifier());
   sl.registerLazySingleton<VideoReportAlerts>(() => VideoReportAlerts(
         runner: sl(),
         videos: sl(),
         notifier: sl(),
         reports: sl(),
+        inbox: sl(),
         navigatorKey: ScreenPaths.rootNavigatorKey,
         canShow: () => ScreenPaths.pastSignIn,
       ));
@@ -228,6 +241,20 @@ Future<void> initDI() async {
         remote: sl(),
         notifications: sl(),
       ));
+
+  // Feeds the inbox from billing, the plan, the daily motivation and the
+  // server. Started at the end of initDI, once everything it reads exists.
+  sl.registerLazySingleton<NotificationFeeds>(() => NotificationFeeds(
+        center: sl(),
+        subs: sl(),
+        access: sl(),
+        // Looked up when the feeds are first used (at the end of initDI), after
+        // Supabase.initialize below. Reading it here, earlier, would crash.
+        supabase: sl<SupabaseClient>(),
+      ));
+  // A closure, so the feeds are not created until a schedule actually changes.
+  sl<MotivationNotificationService>().onScheduled =
+      (scheduled) => sl<NotificationFeeds>().motivationScheduled(scheduled);
 
   // Generate a one-time nonce for Google Sign-In → Supabase ID-token exchange.
   // GIDSignIn 9.x embeds the nonce hash in the ID token; Supabase verifies by
@@ -489,4 +516,7 @@ Future<void> initDI() async {
   sl.registerFactory(() => ProfileViewModel(
         getProfileUseCase: sl(),
       ));
+
+  // Last, so everything the inbox reads is registered.
+  sl<NotificationFeeds>().start();
 }
