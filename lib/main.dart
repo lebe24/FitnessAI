@@ -78,7 +78,7 @@ class MainApp extends StatelessWidget {
         builder: (_, localeProvider, __) {
           return MaterialApp.router(
             title: Constant.appName,
-            debugShowCheckedModeBanner: false,
+            debugShowCheckedModeBanner: false, 
             theme: AppTheme.whiteThemeMode,
             routerConfig: ScreenPaths.appRouter,
             locale: localeProvider.locale,

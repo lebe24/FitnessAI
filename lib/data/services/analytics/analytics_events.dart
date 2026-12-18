@@ -129,6 +129,7 @@ abstract final class AnalyticsEvents {
   static const planUpdateApplied = 'plan_update_applied'; //             changes, skipped, automatic
   static const planUpdateDismissed = 'plan_update_dismissed';
   static const planUpdateUndone = 'plan_update_undone';
+  static const featureRequestSent = 'feature_request_sent'; // category, success
   static const sessionNoteSaved = 'session_note_saved';
   static const planNoteAdapted = 'plan_note_adapted'; // outcome, changes
 
