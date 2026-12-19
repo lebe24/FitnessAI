@@ -245,6 +245,30 @@ void main() {
       expect(seen.single.contentType, 'video/mp4');
     });
 
+    test('the server is told this app can upload to Google, or it would say reports are off', () async {
+      final seen = <Uri>[];
+      final service = VideoReportService(
+        dio: Dio(BaseOptions(baseUrl: 'https://backend.test'))
+          ..httpClientAdapter = _Adapter((o) {
+            seen.add(o.uri);
+            return ResponseBody.fromString(
+              '{"available": true, "job_id": "j", "max_bytes": 1, '
+              '"upload": {"bucket": "b", "provider": "gcs", "path": "p", "token": "", "signed_url": "https://g/x", '
+              '"headers": {"Content-Type": "video/mp4"}}}',
+              200,
+              headers: {Headers.contentTypeHeader: [Headers.jsonContentType]},
+            );
+          }),
+        download: Dio(),
+      );
+      expect((await service.availability('Squat')).available, isTrue);
+      final target = await service.createJob(
+          exerciseName: 'Squat', sizeBytes: 1, duration: const Duration(seconds: 1));
+      expect(seen.map((u) => u.queryParameters['uploads']), ['gcs', 'gcs']);
+      expect(target.provider, 'gcs');
+      expect(target.headers, {'Content-Type': 'video/mp4'});
+    });
+
     group('a Google target', () {
       const target = ReportUploadTarget(
         jobId: 'j',
