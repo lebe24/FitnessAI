@@ -72,6 +72,10 @@ class VideoReportService {
         _download = download ?? Dio(BaseOptions(receiveTimeout: const Duration(minutes: 3))),
         _upload = uploader ?? _supabaseUpload;
 
+  /// Tells the server this app can upload to Google Cloud Storage. Without it the
+  /// server says reports are off: the first app to have them (1.0.2, build 16) cannot.
+  static const _uploads = {'uploads': 'gcs'};
+
   static Dio _defaultDio() {
     final dio = Dio(BaseOptions(
       baseUrl: Constant.backendUrl,
@@ -120,7 +124,7 @@ class VideoReportService {
     try {
       final r = await _dio.get<Map<String, dynamic>>(
         '/api/v1/video-report/availability',
-        queryParameters: {'exercise_name': exerciseName},
+        queryParameters: {'exercise_name': exerciseName, ..._uploads},
       );
       final b = r.data ?? const {};
       return ReportAvailability(
@@ -149,6 +153,7 @@ class VideoReportService {
     try {
       final r = await _dio.post<Map<String, dynamic>>(
         '/api/v1/video-report/jobs',
+        queryParameters: _uploads,
         data: {
           'exercise_name': exerciseName,
           'size_bytes': sizeBytes,
