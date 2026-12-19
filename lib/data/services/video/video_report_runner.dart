@@ -370,7 +370,7 @@ class VideoReportRunner extends ChangeNotifier {
         throw const VideoReportException(VideoReportFailure.other, 'The video file is missing.');
       }
 
-      // A saved clip can be 50+ MB a minute; the server takes 48 MB. Send a small copy.
+      // A saved clip can be 50+ MB a minute; the server takes 100 MB. Send a small copy.
       final upload = await _prepare(job, video, file);
       final ReportUploadTarget target;
       try {

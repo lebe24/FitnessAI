@@ -245,6 +245,67 @@ void main() {
       expect(seen.single.contentType, 'video/mp4');
     });
 
+    group('a Google target', () {
+      const target = ReportUploadTarget(
+        jobId: 'j',
+        bucket: 'bkt',
+        provider: 'gcs',
+        signedUrl: 'https://storage.googleapis.com/bkt/u/j/input.mp4?X-Goog-Credential=a%40b%2Fc&X-Goog-Signature=ab',
+        headers: {'Content-Type': 'video/mp4', 'x-goog-content-length-range': '0,104857600'},
+        path: 'u/j/input.mp4',
+        token: '',
+        maxBytes: 100 << 20,
+        contentType: 'video/mp4',
+      );
+      File clip() => File(p.join(Directory.systemTemp.createTempSync('vr_gcs').path, 'c.mp4'))
+        ..writeAsBytesSync(List.filled(2048, 7));
+      VideoReportService service(ResponseBody Function(RequestOptions) google) => VideoReportService(
+            dio: Dio(BaseOptions(headers: {'Authorization': 'Bearer user'}))
+              ..httpClientAdapter = _Adapter((_) => fail('should not call the backend')),
+            download: Dio()..httpClientAdapter = _Adapter(google),
+            uploader: (_, __) async => fail('not Supabase'),
+          );
+
+      test('gets the clip at the signed address, with the signed headers and no sign-in', () async {
+        late RequestOptions seen;
+        await service((o) {
+          seen = o;
+          return ResponseBody.fromString('', 200);
+        }).uploadClip(target, clip());
+        expect(seen.method, 'PUT');
+        expect(seen.uri.toString(), target.signedUrl);
+        expect(seen.contentType, 'video/mp4');
+        expect(seen.headers['x-goog-content-length-range'], '0,104857600');
+        expect(seen.headers[Headers.contentLengthHeader], 2048);
+        expect(seen.headers.keys.map((k) => k.toLowerCase()), isNot(contains('authorization')));
+      });
+
+      test('a refusal is a failed upload, not a missing Pro plan, and only a passing one is sent again', () async {
+        Future<VideoReportException> refused(int status) async {
+          try {
+            await service((_) => ResponseBody.fromString('<Error/>', status)).uploadClip(target, clip());
+          } on VideoReportException catch (e) {
+            return e;
+          }
+          return fail('should have thrown');
+        }
+
+        final denied = await refused(403);
+        expect(denied.failure, VideoReportFailure.other);
+        expect(denied.cause, 'upload:http_403');
+        expect(denied.isTransient, isFalse);
+        expect((await refused(503)).isTransient, isTrue);
+      });
+
+      test('a report link that is no longer good is a failed download', () async {
+        final s = service((_) => ResponseBody.fromString('<Error/>', 403));
+        await expectLater(
+          s.downloadTo(target.signedUrl, File(p.join(Directory.systemTemp.createTempSync('vr_x').path, 'r'))),
+          throwsA(isA<VideoReportException>().having((e) => e.cause, 'cause', 'download:http_403')),
+        );
+      });
+    });
+
     test('a Supabase target goes to the Supabase uploader, not the backend', () async {
       var viaSupabase = false;
       final service = VideoReportService(

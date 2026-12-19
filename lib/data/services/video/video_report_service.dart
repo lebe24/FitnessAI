@@ -10,11 +10,17 @@ class ReportUploadTarget {
   final String jobId;
 
   /// `local` when the backend takes the clip itself (development only); otherwise
-  /// the Supabase Storage bucket to upload to.
+  /// the storage bucket to upload to.
   final String bucket;
 
-  /// For `local`: the backend path to PUT the clip to.
+  /// Whose storage it is: `gcs` (Google Cloud Storage), `supabase` or `local`.
+  final String provider;
+
+  /// For `gcs`: the address to PUT the clip to. For `local`: the backend path.
   final String signedUrl;
+
+  /// For `gcs`: signed into the address, so they must be sent exactly as given.
+  final Map<String, String> headers;
   final String path;
   final String token;
   final int maxBytes;
@@ -22,7 +28,9 @@ class ReportUploadTarget {
   const ReportUploadTarget({
     required this.jobId,
     required this.bucket,
+    this.provider = 'supabase',
     this.signedUrl = '',
+    this.headers = const {},
     required this.path,
     required this.token,
     required this.maxBytes,
@@ -52,7 +60,7 @@ typedef ClipUploader = Future<void> Function(ReportUploadTarget target, File fil
 
 /// Talks to `/api/v1/video-report` and downloads the finished report.
 ///
-/// The clip goes straight to storage (it can be 40 MB, over what the API takes in
+/// The clip goes straight to storage (it can be 100 MB, over what the API takes in
 /// one request); the API only validates, starts the worker and reports status.
 class VideoReportService {
   final Dio _dio;
@@ -118,7 +126,7 @@ class VideoReportService {
       return ReportAvailability(
         available: b['available'] == true,
         reason: b['reason'] as String?,
-        maxBytes: (b['max_bytes'] as num?)?.toInt() ?? 48 * 1024 * 1024,
+        maxBytes: (b['max_bytes'] as num?)?.toInt() ?? 100 * 1024 * 1024,
         maxSeconds: (b['max_seconds'] as num?)?.toInt() ?? 120,
       );
     } on DioException catch (e) {
@@ -154,7 +162,9 @@ class VideoReportService {
       return ReportUploadTarget(
         jobId: b['job_id'] as String,
         bucket: u['bucket'] as String,
+        provider: u['provider'] as String? ?? 'supabase',
         signedUrl: u['signed_url'] as String? ?? '',
+        headers: {for (final h in (u['headers'] as Map? ?? const {}).entries) '${h.key}': '${h.value}'},
         path: u['path'] as String,
         token: u['token'] as String,
         maxBytes: (b['max_bytes'] as num?)?.toInt() ?? 0,
@@ -181,6 +191,7 @@ class VideoReportService {
         );
         return;
       }
+      if (target.provider == 'gcs') return await _googleUpload(target, file);
       await _upload(target, file);
     } on DioException catch (e) {
       throw translate(e);
@@ -196,6 +207,32 @@ class VideoReportService {
       throw VideoReportException(VideoReportFailure.other, 'The video could not be uploaded.',
           cause: cause, httpStatus: status);
     }
+  }
+
+  /// Sent without the user's sign-in: the address itself is the permission.
+  Future<void> _googleUpload(ReportUploadTarget target, File file) async {
+    try {
+      await _download.put<void>(
+        target.signedUrl,
+        data: file.openRead(),
+        options: Options(
+          contentType: target.contentType,
+          headers: {...target.headers, Headers.contentLengthHeader: await file.length()},
+          sendTimeout: const Duration(minutes: 10),
+          receiveTimeout: const Duration(minutes: 2),
+        ),
+      );
+    } on DioException catch (e) {
+      throw _storageError(e, 'upload', 'The video could not be uploaded.');
+    }
+  }
+
+  /// A refusal from storage. Its statuses do not mean what the backend's do: a 403
+  /// is a link that is no longer good, not an account without Pro.
+  static VideoReportException _storageError(DioException e, String stage, String message) {
+    final status = e.response?.statusCode;
+    if (status == null) return translate(e);
+    return VideoReportException(VideoReportFailure.other, message, cause: '$stage:http_$status', httpStatus: status);
   }
 
   Future<ReportJobStatus> start(String jobId) => _status(() => _dio.post<Map<String, dynamic>>(
@@ -216,18 +253,18 @@ class VideoReportService {
   }
 
   Future<void> downloadTo(String url, File dest, {CancelToken? cancel, void Function(double)? onProgress}) async {
+    final fromBackend = url.startsWith('/');
     try {
       // A path (not a full address) is a file the backend serves itself, in
       // development: it needs the sign-in header and the backend's host.
-      final client = url.startsWith('/') ? _dio : _download;
-      await client.download(
+      await (fromBackend ? _dio : _download).download(
         url,
         dest.path,
         cancelToken: cancel,
         onReceiveProgress: onProgress == null ? null : (got, total) => onProgress(total <= 0 ? 0 : got / total),
       );
     } on DioException catch (e) {
-      throw translate(e);
+      throw fromBackend ? translate(e) : _storageError(e, 'download', 'The report could not be downloaded.');
     }
   }
 
